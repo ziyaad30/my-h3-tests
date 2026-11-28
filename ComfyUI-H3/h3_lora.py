@@ -270,15 +270,18 @@ class H3TurboLoRA:
 
 
 class H3LoRALoader:
-    """Load and strictly validate a MiniMax H3 Turbo-compatible LoRA."""
+    """Standard H3 LoRA loader with automatic Turbo/Mystic format detection."""
 
     @classmethod
     def INPUT_TYPES(cls):
         import folder_paths
 
-        files = folder_paths.get_filename_list("loras")
+        files = [
+            name for name in folder_paths.get_filename_list("loras")
+            if name.lower().endswith(".safetensors")
+        ]
         if not files:
-            files = ["<put H3 Turbo LoRA in models/loras>"]
+            files = ["<put H3 LoRA in models/loras>"]
         return {
             "required": {
                 "lora_name": (files,),
@@ -294,22 +297,50 @@ class H3LoRALoader:
 
     def load_lora(self, lora_name, strength):
         import folder_paths
+        from safetensors import safe_open
+        from .h3_mystic_lora import H3MysticLoRA
 
         if lora_name.startswith("<put "):
             raise RuntimeError(
-                "No H3 LoRA was found. Place the H3 Turbo-compatible "
-                "safetensors file in ComfyUI/models/loras and refresh ComfyUI."
+                "No H3 LoRA was found. Place a .safetensors LoRA in "
+                "ComfyUI/models/loras and refresh ComfyUI."
             )
         path = folder_paths.get_full_path("loras", lora_name)
         if path is None:
             raise FileNotFoundError(f"Could not resolve H3 LoRA: {lora_name}")
 
-        # The key inventory, factor shapes, rank and alpha are still checked
-        # strictly. Filename compatibility is relaxed so users can rename a
-        # valid H3 adapter without changing its contents.
-        adapter = H3TurboLoRA(
-            path,
-            strength=float(strength),
-            allow_compatible_filename=True,
+        # Detect the format from its actual tensor inventory, not its filename
+        # or user-supplied format settings.
+        with safe_open(str(path), framework="pt", device="cpu") as checkpoint:
+            keys = set(checkpoint.keys())
+
+        is_turbo = any(
+            key.startswith("transformer_blocks.0.attn.to_q.")
+            for key in keys
         )
+        is_mystic = any(
+            key.startswith("diffusion_model.blocks.0.attn.qkv_proj.")
+            for key in keys
+        )
+
+        if is_turbo == is_mystic:
+            raise ValueError(
+                "Unrecognized or ambiguous H3 LoRA format. "
+                "Expected a supported H3 Turbo or Mystic safetensors checkpoint."
+            )
+
+        if is_turbo:
+            adapter = H3TurboLoRA(
+                path,
+                strength=float(strength),
+                allow_compatible_filename=True,
+            )
+        else:
+            # Mystic's validated working defaults are internal implementation
+            # details. The workflow exposes only the normal LoRA strength.
+            adapter = H3MysticLoRA(
+                path,
+                strength=float(strength),
+            )
+
         return (adapter,)
