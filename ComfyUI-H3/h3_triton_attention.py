@@ -189,7 +189,7 @@ def triton_attention(q, k, v, query_chunk=16, key_chunk=128):
         v32.stride(0), v32.stride(1), v32.stride(2),
         1.0 / math.sqrt(dim),
         BLOCK_M=16,
-        BLOCK_N=128,
+        BLOCK_N=64,
         BLOCK_D=128,
         num_warps=4,
         num_stages=1,
