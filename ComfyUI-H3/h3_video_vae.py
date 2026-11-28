@@ -29,10 +29,6 @@ DEVICE = torch.device("cuda:0")
 if str(NODE_ROOT) not in sys.path:
     sys.path.insert(0, str(NODE_ROOT))
 
-from lightvae_h3_standalone.lightvae.h3_lightvae_decoder import Decoder
-from lightvae_h3_standalone.lightvae.utils import h3_decoded_frames
-
-
 def _streaming_decoder_forward(self, hidden_states):
     """Run the official H3 decoder forward while moving one block to CUDA."""
     batch, channels, frames, height, width = hidden_states.shape
@@ -233,6 +229,11 @@ class H3VideoVAELoader:
                 f"Standalone LightVAE source directory not found: {LIGHTVAE_ROOT}"
             )
 
+        # Import the standalone implementation only when this loader is
+        # executed. Keeping these imports out of module initialization ensures
+        # ComfyUI can register the node classes before loading the VAE package.
+        from lightvae_h3_standalone.lightvae.h3_lightvae_decoder import Decoder
+
         print(
             f"[H3 LightVAE] Loading decoder checkpoint: {selected}",
             flush=True,
@@ -292,6 +293,8 @@ class H3VideoVAEDecode:
             )
         if not torch.isfinite(latent).all():
             raise ValueError("H3 video latent contains NaN or Inf.")
+        from lightvae_h3_standalone.lightvae.utils import h3_decoded_frames
+
         expected_frames = h3_decoded_frames(int(latent.shape[2]))
 
         # Keep latent storage off the GPU while the tiled decoder processes it.
