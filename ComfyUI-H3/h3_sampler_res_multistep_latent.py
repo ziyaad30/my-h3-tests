@@ -131,7 +131,7 @@ class H3SamplerResMultistepLatent:
             raise ValueError("Invalid H3 audio latent temporal length for this FPS/frame count.")
 
         # Endpoint latents must come from the native H3 VAE Encode node.
-        # The sampler does not encode IMAGE inputs or load the LightVAE encoder.
+        # The sampler consumes latent inputs directly; it does not encode IMAGE inputs.
         for label, latent_input, frame_index in (
             ("first frame", first_frame_latent, 0),
             ("last frame", last_frame_latent, frames - 1),
