@@ -1,12 +1,13 @@
-"""Diagnose numerical propagation and timing in a real-checkpoint H3 block.
+"""Measure real-checkpoint H3 block error without hiding numerical outliers.
 
-Runs the same checkpoint-backed block with PyTorch and Triton attention.
-Captures the exact Q/K/V and attention outputs at the integration boundary,
-then reports how the attention difference propagates through the block.
+This is a diagnostic, not a quality approval. It captures identical Q/K/V
+inputs from a real checkpoint-backed block, compares attention outputs, then
+compares complete block outputs. It reports absolute-error percentiles,
+relative RMS error, and elementwise allclose results at several tolerances.
 
-Run from the repository root:
+Run:
     python test_h3_triton_block.py
-    python test_h3_triton_block.py --tokens 16
+    python test_h3_triton_block.py --tokens 3 16
 """
 
 from __future__ import annotations
@@ -55,7 +56,6 @@ def set_attention_mode(enabled: bool):
 
 
 def run_block(ops, block, hidden, modulation, indices, positions, inv_freq, use_triton):
-    """Run one block and capture tensors at the actual attention call boundary."""
     previous_env = os.environ.get("H3_TRITON_ATTENTION")
     original_attention = ops.streamed_attention
     captured = {}
@@ -84,18 +84,46 @@ def run_block(ops, block, hidden, modulation, indices, positions, inv_freq, use_
             os.environ["H3_TRITON_ATTENTION"] = previous_env
 
 
-def compare(label, a, b):
-    diff = (a.float() - b.float()).abs()
-    max_error = diff.max().item()
-    mean_error = diff.mean().item()
-    rms_error = diff.square().mean().sqrt().item()
-    ref_rms = a.float().square().mean().sqrt().item()
-    relative_rms = rms_error / max(ref_rms, 1.0e-30)
+def tensor_stats(label, value):
+    x = value.float()
     print(
-        f"{label:<27} max={max_error:.9g}  mean={mean_error:.9g}  "
-        f"rms_diff={rms_error:.9g}  relative_rms={relative_rms:.9g}"
+        f"{label:<22} shape={tuple(x.shape)} "
+        f"rms={x.square().mean().sqrt().item():.7g} "
+        f"mean_abs={x.abs().mean().item():.7g} "
+        f"max_abs={x.abs().max().item():.7g}"
     )
-    return max_error, mean_error, relative_rms
+
+
+def compare(label, reference, candidate):
+    a = reference.float()
+    b = candidate.float()
+    diff = (a - b).abs().flatten()
+    rms_diff = diff.square().mean().sqrt().item()
+    ref_rms = a.square().mean().sqrt().item()
+    relative_rms = rms_diff / max(ref_rms, 1.0e-30)
+    quantiles = torch.quantile(
+        diff, torch.tensor([0.50, 0.90, 0.99, 0.999], dtype=torch.float32)
+    )
+    print(f"\n{label}")
+    print(f"  max absolute error:  {diff.max().item():.9g}")
+    print(f"  mean absolute error: {diff.mean().item():.9g}")
+    print(f"  RMS difference:     {rms_diff:.9g}")
+    print(f"  reference RMS:      {ref_rms:.9g}")
+    print(f"  relative RMS error: {relative_rms:.9g}")
+    print(
+        "  abs error p50/p90/p99/p99.9: "
+        + " / ".join(f"{x.item():.6g}" for x in quantiles)
+    )
+    for atol, rtol in (
+        (2.0e-5, 1.0e-4),
+        (5.0e-5, 1.0e-4),
+        (1.0e-4, 1.0e-4),
+        (2.0e-4, 1.0e-4),
+    ):
+        print(
+            f"  allclose atol={atol:.0e}, rtol={rtol:.0e}: "
+            f"{torch.allclose(a, b, atol=atol, rtol=rtol)}"
+        )
 
 
 @torch.inference_mode()
@@ -105,7 +133,8 @@ def main():
                         default=Path(__file__).resolve().parent / "ComfyUI-H3")
     parser.add_argument("--checkpoint", type=Path, default=Path(DEFAULT_CHECKPOINT))
     parser.add_argument("--block-index", type=int, default=0)
-    parser.add_argument("--tokens", type=int, default=3)
+    parser.add_argument("--tokens", type=int, nargs="+", default=[3, 16],
+                        help="Synthetic packed token counts to test.")
     args = parser.parse_args()
 
     if not torch.cuda.is_available():
@@ -115,8 +144,8 @@ def main():
         raise RuntimeError(f"Expected GTX 1650 sm75; got {capability}.")
     if not triton.__version__.split("+")[0].startswith("3.2."):
         raise RuntimeError(f"Expected Triton 3.2.x; got {triton.__version__}.")
-    if args.tokens < 1:
-        raise ValueError("--tokens must be >= 1.")
+    if not args.tokens or any(n < 1 for n in args.tokens):
+        raise ValueError("Every --tokens value must be >= 1.")
     if not args.checkpoint.is_file():
         raise FileNotFoundError(args.checkpoint)
 
@@ -125,81 +154,82 @@ def main():
     device = torch.device("cuda:0")
 
     print("=" * 100)
-    print("H3 REAL-CHECKPOINT BLOCK — ATTENTION ERROR PROPAGATION DIAGNOSTIC")
+    print("H3 REAL-CHECKPOINT BLOCK — NUMERICAL ERROR PROFILE")
     print("=" * 100)
     print(f"GPU:        {torch.cuda.get_device_name(0)}")
     print(f"PyTorch:    {torch.__version__}")
     print(f"Triton:     {triton.__version__}")
     print(f"Checkpoint: {args.checkpoint}")
-    print(f"Block:      {args.block_index} | synthetic packed tokens: {args.tokens}")
-    print("Q/K/V and attention outputs are captured at the real streamed_attention() call.")
-    print("This diagnostic does not alter checkpoint weights or the production workflow.")
+    print(f"Block:      {args.block_index}")
+    print("Synthetic hidden states; real checkpoint projections, norms and RoPE.")
+    print("No tolerance is treated as an automatic quality pass.")
     print()
 
     with ops.GGUF(str(args.checkpoint)) as gguf:
         print(f"GGUF tensors: {gguf.tensor_count}", flush=True)
         inv_freq = ops.read_checkpoint_vector(gguf, "rope.inv_freq")
-        if inv_freq.numel() != ops.ROTARY_AXIS_DIM:
-            raise RuntimeError(f"Unexpected rope.inv_freq length: {inv_freq.numel()}")
-
         adaln = adaln_module.StreamingAdaLN(gguf, row_tile=512)
-        timesteps = torch.tensor([0.5], dtype=torch.float32)
-        timestep_indices = torch.zeros(args.tokens, dtype=torch.long)
-        modality_ids = np.resize(
-            np.asarray([adaln_module.VIDEO, adaln_module.TEXT, adaln_module.AUDIO],
-                       dtype=np.int64),
-            args.tokens,
-        )
-        modulation_table, adaln_indices = adaln.project_block(
-            args.block_index, timesteps, timestep_indices, modality_ids,
-            device=str(device), dtype=torch.float32,
-        )
         block = ops.H3TransformerBlock(
             gguf, block_index=args.block_index, device=str(device),
             row_tile=8, token_tile=2,
             query_chunk=QUERY_CHUNK, key_chunk=KEY_CHUNK,
         )
 
-        torch.manual_seed(44100 + args.block_index + args.tokens)
-        hidden = torch.randn(args.tokens, HIDDEN_SIZE, dtype=torch.float32)
-        positions = torch.zeros(args.tokens, 3, dtype=torch.float32)
-        positions[:, 0] = torch.arange(args.tokens, dtype=torch.float32)
+        for token_count in args.tokens:
+            print("\n" + "=" * 88)
+            print(f"TESTING {token_count} SYNTHETIC PACKED TOKENS")
+            print("=" * 88)
+            timesteps = torch.tensor([0.5], dtype=torch.float32)
+            timestep_indices = torch.zeros(token_count, dtype=torch.long)
+            modality_ids = np.resize(
+                np.asarray([adaln_module.VIDEO, adaln_module.TEXT, adaln_module.AUDIO],
+                           dtype=np.int64),
+                token_count,
+            )
+            modulation_table, adaln_indices = adaln.project_block(
+                args.block_index, timesteps, timestep_indices, modality_ids,
+                device=str(device), dtype=torch.float32,
+            )
 
-        print("Running PyTorch block...", flush=True)
-        pt_output, pt_ms, pt_capture = run_block(
-            ops, block, hidden, modulation_table, adaln_indices,
-            positions, inv_freq, False,
-        )
-        print("Running Triton block...", flush=True)
-        tr_output, tr_ms, tr_capture = run_block(
-            ops, block, hidden, modulation_table, adaln_indices,
-            positions, inv_freq, True,
-        )
+            torch.manual_seed(44100 + args.block_index + token_count)
+            hidden = torch.randn(token_count, HIDDEN_SIZE, dtype=torch.float32)
+            positions = torch.zeros(token_count, 3, dtype=torch.float32)
+            positions[:, 0] = torch.arange(token_count, dtype=torch.float32)
 
-        print("\nAttention boundary checks:")
-        for name in ("q", "k", "v"):
-            if name not in pt_capture or name not in tr_capture:
-                raise RuntimeError("Attention capture failed; expected Q/K/V were not recorded.")
-            if not torch.equal(pt_capture[name], tr_capture[name]):
-                compare(f"{name.upper()} input mismatch", pt_capture[name], tr_capture[name])
-                raise AssertionError(f"{name.upper()} inputs differ between runs.")
-        print("Q/K/V inputs identical: True")
+            print("Running PyTorch attention/block...", flush=True)
+            pt_output, pt_ms, pt = run_block(
+                ops, block, hidden, modulation_table, adaln_indices,
+                positions, inv_freq, False,
+            )
+            print("Running Triton attention/block...", flush=True)
+            tr_output, tr_ms, tr = run_block(
+                ops, block, hidden, modulation_table, adaln_indices,
+                positions, inv_freq, True,
+            )
 
-        compare("Attention output", pt_capture["attention_output"],
-                tr_capture["attention_output"])
-        compare("Final block output", pt_output, tr_output)
-        print(f"\nPyTorch full-block latency: {pt_ms:.3f} ms")
-        print(f"Triton full-block latency:  {tr_ms:.3f} ms")
-        print(f"Full-block speed ratio:    {pt_ms / tr_ms:.3f}x")
-        print("\nInterpretation:")
-        print("- Attention-output error isolates the kernel/integration numerical difference.")
-        print("- Final block error shows how the real checkpoint projections and residual path")
-        print("  propagate that difference; it is not itself an attention-kernel error.")
-        print("- Three tokens are a correctness smoke test, not a meaningful speed benchmark.")
-        print("- No pass/fail tolerance is imposed on final block output in this diagnostic.")
+            for name in ("q", "k", "v"):
+                if name not in pt or name not in tr:
+                    raise RuntimeError("Failed to capture Q/K/V at streamed_attention.")
+                if not torch.equal(pt[name], tr[name]):
+                    raise AssertionError(f"{name.upper()} differs between runs.")
+            print("\nQ/K/V inputs identical: True")
+            for name in ("q", "k", "v"):
+                tensor_stats(name.upper(), pt[name])
 
-        del block, adaln, modulation_table, adaln_indices
-        del hidden, positions, inv_freq, pt_output, tr_output
+            compare("Attention output comparison",
+                    pt["attention_output"], tr["attention_output"])
+            compare("Full transformer block comparison", pt_output, tr_output)
+
+            print(f"\nPyTorch full-block latency: {pt_ms:.3f} ms")
+            print(f"Triton full-block latency:  {tr_ms:.3f} ms")
+            print(f"Full-block speed ratio:    {pt_ms / tr_ms:.3f}x")
+
+            del modulation_table, adaln_indices, hidden, positions
+            del pt_output, tr_output, pt, tr
+            gc.collect()
+            torch.cuda.empty_cache()
+
+        del block, adaln, inv_freq
         gc.collect()
         torch.cuda.empty_cache()
 
