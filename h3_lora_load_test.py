@@ -169,6 +169,19 @@ def summarize_factor_layout(factors, alpha_keys, pair_shapes):
         if remaining > 0:
             print(f"    ... {remaining} additional prefix patterns")
 
+        print("  Representative non-layer target factor shapes:")
+        for prefix in sorted(factors):
+            parts = prefix.split(".")
+            has_layer = any(
+                re.fullmatch(r"(?:[a-z0-9_]*)(?:blocks|layers|layer|stages)", parts[i].lower())
+                and parts[i + 1].isdigit()
+                for i in range(len(parts) - 1)
+            )
+            if not has_layer and prefix in pair_shapes:
+                a_key, a_shape, b_key, b_shape = pair_shapes[prefix]
+                print(f"    {prefix}")
+                print(f"      A {a_shape} | B {b_shape}")
+
 
 def inspect_file(path: Path, show_details: bool = False, verbose: bool = False) -> bool:
     print("\n" + "=" * 78)
