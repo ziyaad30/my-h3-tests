@@ -209,10 +209,8 @@ def inspect_file(path: Path, show_details: bool = False, verbose: bool = False) 
             for error in pair_errors:
                 print(f"  ERROR: {error}")
 
-        if pair_errors:
-            print("\nStructural problems:")
-            for error in pair_errors:
-                print(f"  ERROR: {error}")
+        structural_pass = bool(paired and not incomplete and not pair_errors)
+        print(f"  Structural result:       {'PASS' if structural_pass else 'REVIEW'}")
 
         if show_details:
             print("\nAssessment:")
