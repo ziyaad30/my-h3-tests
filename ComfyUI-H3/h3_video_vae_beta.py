@@ -59,7 +59,7 @@ class H3VideoVAEDecodeTiled:
 
     RETURN_TYPES = ("IMAGE",)
     FUNCTION = "decode"
-    CATEGORY = "model/latent"
+    CATEGORY = "MiniMax H3/VAE"
     TITLE = "Native VAE Decode (Tiled) - H3 SDPA"
 
     @torch.inference_mode()
