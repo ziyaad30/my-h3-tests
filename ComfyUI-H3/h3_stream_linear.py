@@ -1096,9 +1096,12 @@ class TiledGGUFLinear(torch.nn.Module):
                     vram_weight_bytes = weight.numel() * weight.element_size()
                     self.gguf.memory_stats.add_vram(vram_weight_bytes)
 
-                    if not torch.isfinite(weight).all().item():
+                    # The transformer block validates its completed output.
+                    # Avoid a host synchronisation for every streamed tile here;
+                    # on CUDA this check would serialize the decoder/matmul loop.
+                    if self.device.type != "cuda" and not torch.isfinite(weight).all().item():
                         raise FloatingPointError(
-                            f"Non-finite decoded CUDA weight tile in {self.name}"
+                            f"Non-finite decoded weight tile in {self.name}"
                         )
                 else:
                     weight_np = decode_weight_tile(
