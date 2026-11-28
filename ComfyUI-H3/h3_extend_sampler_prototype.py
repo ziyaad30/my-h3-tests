@@ -127,9 +127,6 @@ class H3ExtendSampler_prototype:
             progress.update_absolute(completed, total)
             if completed % 5 == 0 or completed == total:
                 _check_interrupted()
-        text_states = None
-        video_ctx = None
-        audio_ctx = None
         try:
             _check_interrupted()
             gguf.memory_stats.reset_peaks()
