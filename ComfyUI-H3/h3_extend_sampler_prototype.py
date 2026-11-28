@@ -127,6 +127,9 @@ class H3ExtendSampler_prototype:
             progress.update_absolute(completed, total)
             if completed % 5 == 0 or completed == total:
                 _check_interrupted()
+        text_states = None
+        video_ctx = None
+        audio_ctx = None
         try:
             _check_interrupted()
             gguf.memory_stats.reset_peaks()
@@ -176,5 +179,7 @@ class H3ExtendSampler_prototype:
                 {"samples": audio_out.detach().to(device="cpu", dtype=torch.float32).contiguous()},
             )
         finally:
-            del text_states, video_ctx, audio_ctx
+            text_states = None
+            video_ctx = None
+            audio_ctx = None
             gc.collect()
