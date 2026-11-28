@@ -287,6 +287,11 @@ class H3Transformer(torch.nn.Module):
         print_block_progress=True,
         print_memory_stats=False,
         print_sampler_diagnostics=False,
+        video_context=None,
+        audio_context=None,
+        video_frame_offset=0,
+        audio_frame_offset=0,
+        video_time_offset=0.0,
     ):
         """Execute joint H3 denoising through this ComfyUI-managed transformer."""
         import gc
@@ -321,6 +326,11 @@ class H3Transformer(torch.nn.Module):
                     print_tensor_stats=print_tensor_stats,
                     print_block_progress=print_block_progress,
                     print_memory_stats=print_memory_stats,
+                    video_context=video_context,
+                    audio_context=audio_context,
+                    video_frame_offset=video_frame_offset,
+                    audio_frame_offset=audio_frame_offset,
+                    video_time_offset=video_time_offset,
                 )
                 return run_h3_sampling(
                     engine=engine,
