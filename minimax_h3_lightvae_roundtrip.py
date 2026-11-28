@@ -14,6 +14,7 @@ from pathlib import Path
 import numpy as np
 import torch
 from PIL import Image
+import scalerack
 
 try:
     import cv2
@@ -45,7 +46,7 @@ HEIGHT = 256
 
 # Resize algorithm used when the source image does not match WIDTH x HEIGHT.
 # Options: "opencv_area", "opencv_lanczos4", "pillow_lanczos".
-RESIZE_METHOD = "opencv_area"
+RESIZE_METHOD = "scalerack_magic_kernel_sharp"
 
 # H3 accepts one still frame, or video lengths following 17*n + 5.
 # 5 is the shortest valid H3 video; 22 gives a more useful temporal test.
@@ -78,7 +79,15 @@ def load_source_image():
         image = source.convert("RGB")
 
     if image.size != (WIDTH, HEIGHT):
-        if RESIZE_METHOD == "opencv_area":
+        if RESIZE_METHOD == "scalerack_magic_kernel_sharp":
+            image = scalerack.magic_kernel_sharp(
+                image,
+                width=WIDTH,
+                height=HEIGHT,
+                version=2021,
+            )
+
+        elif RESIZE_METHOD == "opencv_area":
             if cv2 is None:
                 raise RuntimeError(
                     "RESIZE_METHOD='opencv_area' requires OpenCV. "
@@ -120,7 +129,7 @@ def load_source_image():
         else:
             raise ValueError(
                 f"Unknown RESIZE_METHOD: {RESIZE_METHOD!r}. "
-                "Choose 'opencv_area', 'opencv_lanczos4', or 'pillow_lanczos'."
+                "Choose 'scalerack_magic_kernel_sharp', 'opencv_area', 'opencv_lanczos4', or 'pillow_lanczos'."
             )
 
     array = np.asarray(image, dtype=np.float32) / 127.5 - 1.0
