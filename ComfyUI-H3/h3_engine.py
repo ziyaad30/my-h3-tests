@@ -256,27 +256,27 @@ def frame_grid(latent_h: int, latent_w: int):
     return coordinates, w_axis
 
 
-def video_time_grid(latent_t: int, origin: float, fps: float = DEFAULT_FPS, frame_offset: int = 0, time_offset: float = 0.0) -> torch.Tensor:
+def video_time_grid(latent_t: int, origin: float, fps: float = DEFAULT_FPS) -> torch.Tensor:
     if not math.isfinite(float(fps)) or fps <= 0:
         raise ValueError(f"fps must be a positive finite number, got {fps}")
     temporal_scale = DEFAULT_FPS / float(fps)
     spans = torch.tensor(
         [
-            FRAME_RESCALE * FRAME_PER_TOKEN[(frame_offset + index) % len(FRAME_PER_TOKEN)] * temporal_scale
+            FRAME_RESCALE * FRAME_PER_TOKEN[index % len(FRAME_PER_TOKEN)] * temporal_scale
             for index in range(latent_t)
         ],
         dtype=torch.float64,
     )
-    return origin + float(time_offset) + torch.cat(
+    return origin + torch.cat(
         (torch.zeros(1, dtype=torch.float64), spans[:-1].cumsum(0))
     )
 
 
-def video_grid(latent_t: int, frame_coordinates: torch.Tensor, origin: float, fps: float = DEFAULT_FPS, frame_offset: int = 0, time_offset: float = 0.0):
+def video_grid(latent_t: int, frame_coordinates: torch.Tensor, origin: float, fps: float = DEFAULT_FPS):
     result = torch.empty(
         latent_t, frame_coordinates.shape[0], 3, dtype=torch.float64
     )
-    result[:, :, 0] = video_time_grid(latent_t, origin, fps, frame_offset=frame_offset, time_offset=time_offset)[:, None]
+    result[:, :, 0] = video_time_grid(latent_t, origin, fps)[:, None]
     result[:, :, 1:] = frame_coordinates[None]
     return result.reshape(-1, 3)
 
@@ -302,12 +302,6 @@ def build_packed_layout(
     audio_t: int,
     keyframes: list[dict],
     fps: float = DEFAULT_FPS,
-    video_context_t: int = 0,
-    audio_context_t: int = 0,
-    video_frame_offset: int = 0,
-    audio_frame_offset: int = 0,
-    video_time_offset: float = 0.0,
-    audio_time_offset: int = 0,
 ) -> dict:
     if not math.isfinite(float(fps)) or fps <= 0:
         raise ValueError(f"fps must be a positive finite number, got {fps}")
@@ -347,29 +341,13 @@ def build_packed_layout(
         )
         row = end
 
-    video_context_segments = []
-    audio_context_segments = []
-    if video_context_t:
-        count = video_context_t * frame_rows
-        start, end = row, row + count
-        video_context_segments.append((start, end))
-        segments.append((start, end, "cond_video"))
-        positions.append(video_grid(video_context_t, frame_coordinates, origin, fps, frame_offset=video_frame_offset, time_offset=video_time_offset))
-        row = end
-    if audio_context_t:
-        start, end = row, row + audio_context_t * 2
-        audio_context_segments.append((start, end))
-        segments.append((start, end, "cond_audio"))
-        positions.append(audio_grid(audio_context_t, origin + audio_time_offset, float(width_axis[0]), float(width_axis[-1])))
-        row = end
-
     audio_start = row
     audio_end = audio_start + audio_t * 2
     segments.append((audio_start, audio_end, "audio"))
     positions.append(
         audio_grid(
             audio_t,
-            origin + audio_time_offset + audio_context_t,
+            origin,
             float(width_axis[0]),
             float(width_axis[-1]),
         )
@@ -380,7 +358,7 @@ def build_packed_layout(
     video_count = latent_t * frame_rows
     video_end = video_start + video_count
     segments.append((video_start, video_end, "video"))
-    positions.append(video_grid(latent_t, frame_coordinates, origin, fps, frame_offset=video_frame_offset + video_context_t, time_offset=video_time_offset + sum(FRAME_RESCALE * FRAME_PER_TOKEN[(video_frame_offset + i) % len(FRAME_PER_TOKEN)] * (DEFAULT_FPS / float(fps)) for i in range(video_context_t))))
+    positions.append(video_grid(latent_t, frame_coordinates, origin, fps))
     row = video_end
 
     position_ids = torch.cat(positions, dim=0)
@@ -389,8 +367,6 @@ def build_packed_layout(
     return {
         "segments": segments,
         "keyframe_segments": keyframe_segments,
-        "video_context_segments": video_context_segments,
-        "audio_context_segments": audio_context_segments,
         "position_ids": position_ids,
         "seq_len": row,
         "audio_start": audio_start,
@@ -533,31 +509,8 @@ class H3InferenceEngine:
         print_tensor_stats: bool = False,
         print_block_progress: bool = True,
         print_memory_stats: bool = False,
-        video_context: torch.Tensor | None = None,
-        audio_context: torch.Tensor | None = None,
-        video_frame_offset: int = 0,
-        audio_frame_offset: int = 0,
-        video_time_offset: float = 0.0,
     ):
         self.gguf = gguf
-        self.video_context = video_context
-        self.audio_context = audio_context
-        self.video_frame_offset = int(video_frame_offset)
-        self.audio_frame_offset = int(audio_frame_offset)
-        self.video_time_offset = float(video_time_offset)
-        if (video_context is None) != (audio_context is None):
-            raise ValueError("Extension requires both video and audio context latents.")
-        if video_context is not None:
-            require(video_context.ndim == 5 and tuple(video_context.shape[:2]) == (1, 24),
-                    "Video context must have shape [1,24,T,H,W].")
-            require(tuple(video_context.shape[-2:]) == (latent_h, latent_w),
-                    "Video context spatial dimensions must match the extension.")
-            require(audio_context.ndim == 4 and tuple(audio_context.shape[:3]) == (1, 32, 2),
-                    "Audio context must have shape [1,32,2,T].")
-            require(video_context.shape[2] > 0 and audio_context.shape[3] > 0,
-                    "Extension context latents cannot be empty.")
-            require(bool(torch.isfinite(video_context).all().item()) and bool(torch.isfinite(audio_context).all().item()),
-                    "Extension context contains NaN/Inf.")
         self.print_tensor_stats = bool(print_tensor_stats)
         self.print_block_progress = bool(print_block_progress)
         self.print_memory_stats = bool(print_memory_stats)
@@ -594,12 +547,6 @@ class H3InferenceEngine:
             audio_t=audio_t,
             keyframes=keyframes,
             fps=fps,
-            video_context_t=0 if video_context is None else int(video_context.shape[2]),
-            audio_context_t=0 if audio_context is None else int(audio_context.shape[3]),
-            video_frame_offset=self.video_frame_offset,
-            audio_frame_offset=self.audio_frame_offset,
-            video_time_offset=float(getattr(self, "video_time_offset", 0.0)),
-            audio_time_offset=self.audio_frame_offset,
         )
 
         self.position_ids = self.layout["position_ids"]
@@ -685,30 +632,6 @@ class H3InferenceEngine:
             )
             del rows, noise, embedded
 
-        self.video_context_embed = None
-        self.audio_context_embed = None
-        self.fixed_context_indices = None
-        self.fixed_context_hidden = None
-        if video_context is not None:
-            video_rows = patchify_video(video_context.detach().float().cpu())
-            audio_rows = pack_audio(audio_context.detach().float().cpu())
-            self.video_context_embed = self.video_projection(video_rows).contiguous()
-            self.audio_context_embed = self.audio_projection(audio_rows).contiguous()
-            vc_start, vc_end = self.layout["video_context_segments"][0]
-            ac_start, ac_end = self.layout["audio_context_segments"][0]
-            require(self.video_context_embed.shape[0] == vc_end - vc_start,
-                    "Video context embedding row count mismatch.")
-            require(self.audio_context_embed.shape[0] == ac_end - ac_start,
-                    "Audio context embedding row count mismatch.")
-            self.fixed_context_indices = torch.cat((
-                torch.arange(vc_start, vc_end, dtype=torch.long),
-                torch.arange(ac_start, ac_end, dtype=torch.long),
-            ))
-            self.fixed_context_hidden = torch.cat((
-                self.video_context_embed, self.audio_context_embed
-            ), dim=0).contiguous()
-            del video_rows, audio_rows
-
         self.latent_t = latent_t
         self.latent_h = latent_h
         self.latent_w = latent_w
@@ -733,7 +656,7 @@ class H3InferenceEngine:
         t_condition = max(t_video, VISUAL_COND_TIMESTEP)
 
         timestep_values = {t_video, t_audio}
-        if self.keyframe_embeds or self.video_context_embed is not None:
+        if self.keyframe_embeds:
             timestep_values.add(t_condition)
 
         unique_timesteps = sorted(timestep_values)
@@ -747,10 +670,8 @@ class H3InferenceEngine:
         for start, end, kind in self.layout["segments"]:
             if kind == "text":
                 tag, timestep_value = TEXT, t_video
-            elif kind in ("cond", "cond_video"):
+            elif kind == "cond":
                 tag, timestep_value = VIDEO, t_condition
-            elif kind == "cond_audio":
-                tag, timestep_value = AUDIO, t_audio
             elif kind == "audio":
                 tag, timestep_value = AUDIO, t_audio
             elif kind == "video":
@@ -837,11 +758,6 @@ class H3InferenceEngine:
             self.layout["keyframe_segments"],
         ):
             hidden[start:end] = embedded
-        if self.video_context_embed is not None:
-            (vc_start, vc_end), = self.layout["video_context_segments"]
-            (ac_start, ac_end), = self.layout["audio_context_segments"]
-            hidden[vc_start:vc_end] = self.video_context_embed
-            hidden[ac_start:ac_end] = self.audio_context_embed
 
         audio_start = self.layout["audio_start"]
         audio_end = self.layout["audio_end"]
@@ -915,10 +831,6 @@ class H3InferenceEngine:
                     self.position_ids,
                     self.inv_freq,
                 )
-                if self.fixed_context_indices is not None:
-                    hidden.index_copy_(
-                        0, self.fixed_context_indices, self.fixed_context_hidden
-                    )
             finally:
                 block.lora = None
                 # Return the block's norm buffers and projection device to CPU
