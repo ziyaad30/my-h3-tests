@@ -1,9 +1,9 @@
 """Optional fused FP32 online attention for Turing GPUs.
 
 This module is imported only when H3_TRITON_ATTENTION=1. The original
-PyTorch streamed-attention implementation remains the default and fallback.
-The kernel keeps the same query/key tile sizes and online-softmax algorithm,
-but performs the key loop inside one Triton launch per (query tile, head).
+PyTorch streamed-attention implementation remains the default when the
+switch is disabled. The fused kernel performs the key loop inside one
+Triton launch per query tile and head, using 16-query and 64-key tiles.
 """
 
 from __future__ import annotations
