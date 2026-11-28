@@ -32,13 +32,19 @@ class H3ModelPatcher_prototype(H3ModelPatcher):
         self.h3_lora = None
 
     def clone(self, disable_dynamic=False, model_override=None, force_deepcopy=False):
+        # ModelPatcher.clone() constructs another patcher around the same
+        # H3Transformer object. The inherited H3 patcher initializer resets
+        # shared memory counters, so preserve their current values around clone.
+        loaded_memory = int(self.model.model_loaded_weight_memory)
+        offload_buffer_memory = int(self.model.model_offload_buffer_memory)
         cloned = super().clone(
             disable_dynamic=disable_dynamic,
             model_override=model_override,
             force_deepcopy=force_deepcopy,
         )
-        # ModelPatcher.clone() creates a new instance of this subclass but
-        # cannot know about our custom metadata. Carry the adapter chain over.
+        self.model.model_loaded_weight_memory = loaded_memory
+        self.model.model_offload_buffer_memory = offload_buffer_memory
+        # Carry the adapter chain over without mutating the source patcher.
         cloned.h3_lora = self.h3_lora
         return cloned
 
