@@ -87,12 +87,13 @@ def classify_dimensions(a_shape, b_shape):
     )
 
 
-def summarize_factor_layout(factors, alpha_keys):
+def summarize_factor_layout(factors, alpha_keys, pair_shapes):
     """Print a compact, heuristic view of layer and projection-name coverage."""
     families = defaultdict(lambda: {"layers": set(), "targets": Counter(), "count": 0})
     namespaces = Counter()
     unparsed_tails = Counter()
     alpha_matches = 0
+    target_examples = {}
 
     for prefix, pair in factors.items():
         parts = prefix.split(".")
@@ -113,6 +114,8 @@ def summarize_factor_layout(factors, alpha_keys):
         family = parts[layer_pos - 1]
         layer_id = int(parts[layer_pos])
         target = ".".join(parts[layer_pos + 1:]) or "(no target suffix)"
+        if target not in target_examples and prefix in pair_shapes:
+            target_examples[target] = (prefix, pair_shapes[prefix])
         group = families[family]
         group["layers"].add(layer_id)
         group["targets"][target] += 1
@@ -147,6 +150,17 @@ def summarize_factor_layout(factors, alpha_keys):
     else:
         print("  No conventional <layer-family>.<numeric-index> pattern detected.")
 
+    # Show one concrete factor-shape example for every distinct projection target.
+    # This avoids dumping hundreds of repetitive tensor names while exposing the
+    # dimensions needed to assess fused versus separate projection layouts.
+    if target_examples:
+        print("  Representative target factor shapes:")
+        for target, (prefix, shapes) in sorted(target_examples.items()):
+            a_key, a_shape, b_key, b_shape = shapes
+            print(f"    {target}")
+            print(f"      prefix: {prefix}")
+            print(f"      A {a_shape} | B {b_shape}")
+
     if unparsed_tails:
         print("  Prefixes without a recognized layer index (last 3 components):")
         for tail, count in unparsed_tails.most_common(20):
@@ -166,8 +180,15 @@ def inspect_file(path: Path, show_details: bool = False, verbose: bool = False) 
         keys = list(checkpoint.keys())
 
         print(f"Tensor count: {len(keys)}")
+        if metadata:
+            print("Metadata fields:")
+            for key in sorted(metadata):
+                print(f"  {key} = {metadata[key]}")
+        else:
+            print("Metadata fields: (none)")
+
         if show_details:
-            print("Metadata:")
+            print("Metadata detail:")
             if metadata:
                 for key in sorted(metadata):
                     print(f"  {key} = {metadata[key]}")
@@ -196,6 +217,7 @@ def inspect_file(path: Path, show_details: bool = False, verbose: bool = False) 
         dimension_matches = 0
         ranks = Counter()
         pair_errors = []
+        pair_shapes = {}
 
         if show_details:
             print("\nDiscovered LoRA factors:")
@@ -218,6 +240,7 @@ def inspect_file(path: Path, show_details: bool = False, verbose: bool = False) 
             a_shape = shape_of(checkpoint, a_key)
             b_shape = shape_of(checkpoint, b_key)
             result = classify_dimensions(a_shape, b_shape)
+            pair_shapes[prefix] = (a_key, a_shape, b_key, b_shape)
             paired += 1
 
             if result.startswith("dimension match:"):
@@ -264,7 +287,7 @@ def inspect_file(path: Path, show_details: bool = False, verbose: bool = False) 
         print(f"  Rank distribution:        {dict(sorted(ranks.items())) or '(none)'}")
         print(f"  Unclassified tensors:     {len(unrecognized)}")
 
-        summarize_factor_layout(factors, alpha_keys)
+        summarize_factor_layout(factors, alpha_keys, pair_shapes)
 
         if show_details and unrecognized:
             print("\nUnclassified tensor keys:")
