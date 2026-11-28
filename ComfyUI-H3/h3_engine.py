@@ -733,7 +733,7 @@ class H3InferenceEngine:
         t_condition = max(t_video, VISUAL_COND_TIMESTEP)
 
         timestep_values = {t_video, t_audio}
-        if self.keyframe_embeds:
+        if self.keyframe_embeds or self.video_context_embed is not None:
             timestep_values.add(t_condition)
 
         unique_timesteps = sorted(timestep_values)
