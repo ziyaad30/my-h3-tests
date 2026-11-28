@@ -339,6 +339,17 @@ def streamed_attention(
     if tokens == 0:
         raise ValueError("Attention received zero tokens")
 
+    if os.environ.get("H3_TRITON_ATTENTION", "0") == "1":
+        from .h3_triton_attention import triton_attention
+
+        return triton_attention(
+            q,
+            k,
+            v,
+            query_chunk=query_chunk,
+            key_chunk=key_chunk,
+        )
+
     scale = 1.0 / math.sqrt(dim)
 
     # [heads, tokens, head_dim]
