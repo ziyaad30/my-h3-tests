@@ -74,7 +74,8 @@ class H3LatentTail_prototype:
             for index in range(start_index, video_t)
         )
         audio_context_t = int(round(
-            _FRAME_RESCALE * frame_span_sum * (_DEFAULT_FPS / float(fps))
+            _FRAME_RESCALE * frame_span_sum
+            * (40.0 / _DEFAULT_FPS) * (_DEFAULT_FPS / float(fps))
         ))
         if audio_context_t < 1 or audio_context_t >= audio_t:
             raise ValueError(
