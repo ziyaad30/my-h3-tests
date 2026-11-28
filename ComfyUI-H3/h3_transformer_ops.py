@@ -2056,7 +2056,7 @@ def test_real_token_refiner():
 class H3PatchProjection:
     """Streamed checkpoint-backed video or audio patch projection."""
 
-    def __init__(self, gguf, modality, row_tile=8, token_tile=16):
+    def __init__(self, gguf, modality, row_tile=8, token_tile=16, lora=None):
         if modality not in ("video", "audio"):
             raise ValueError("modality must be 'video' or 'audio'")
 
@@ -2083,6 +2083,12 @@ class H3PatchProjection:
                 f"{modality} bias has unexpected shape: {tuple(self.bias.shape)}"
             )
 
+        self.lora = (
+            lora.load_global("audio_patch_proj", "cpu")
+            if modality == "audio" and callable(getattr(lora, "load_global", None))
+            else None
+        )
+
     @torch.inference_mode()
     def __call__(self, patches):
         patches = torch.as_tensor(
@@ -2097,6 +2103,8 @@ class H3PatchProjection:
 
         output = self.projection(patches)
         output = output + self.bias
+        if self.lora is not None:
+            self.lora.add(patches, output)
 
         if output.shape != (patches.shape[0], 5376):
             raise RuntimeError(
@@ -2192,7 +2200,7 @@ class H3OutputHeads:
         audio: [N, 32]
     """
 
-    def __init__(self, gguf, row_tile=8, token_tile=16):
+    def __init__(self, gguf, row_tile=8, token_tile=16, lora=None):
         self.final_norm_weight = torch.as_tensor(
             read_checkpoint_vector(
                 gguf, "final_layer.norm.weight"
@@ -2237,6 +2245,12 @@ class H3OutputHeads:
         assert self.video_bias.shape == (96,)
         assert self.audio_bias.shape == (32,)
 
+        self.lora = (
+            lora.load_global("final_layer.audio_out", "cpu")
+            if callable(getattr(lora, "load_global", None))
+            else None
+        )
+
     @torch.inference_mode()
     def __call__(self, hidden, final_modulation):
         hidden = hidden.to(device="cpu", dtype=torch.float32)
@@ -2265,6 +2279,8 @@ class H3OutputHeads:
 
         video = self.video_out(conditioned) + self.video_bias
         audio = self.audio_out(conditioned) + self.audio_bias
+        if self.lora is not None:
+            self.lora.add(conditioned, audio)
 
         if video.shape != (hidden.shape[0], 96):
             raise RuntimeError(f"Unexpected video output: {video.shape}")
