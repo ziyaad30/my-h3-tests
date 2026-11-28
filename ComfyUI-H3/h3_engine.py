@@ -563,8 +563,7 @@ class H3InferenceEngine:
             gguf, "audio", row_tile=CPU_ROW_TILE, token_tile=TOKEN_TILE
         )
         self.output_heads = H3OutputHeads(
-            gguf, row_tile=CPU_ROW_TILE, token_tile=TOKEN_TILE,
-            lora=self.lora,
+            gguf, row_tile=CPU_ROW_TILE, token_tile=TOKEN_TILE
         )
 
         print("\nProjecting Qwen conditioning through H3 condition_proj...")
