@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """Inspect H3 LoRA checkpoints without assuming the 4-step Turbo schema.
 
+Edit LORA_PATHS in main() and run this file directly from PyCharm.
+
 This is a checkpoint-inspection/structural-compatibility test, not a promise
 that every LoRA format can be applied by the current streamed H3 inference
-engine. It accepts one or more safetensors files, inventories their tensors,
-pairs common LoRA A/B naming conventions, infers ranks and reports whether
-the discovered matrix dimensions match known H3 projection dimensions.
+engine. It inventories tensors, pairs common LoRA A/B naming conventions,
+infers ranks and checks discovered dimensions against known H3 projections.
 
-Supported pair-name patterns are discovered from the checkpoint itself:
+Recognized pair-name patterns include:
   *.lora_A[.default].weight / *.lora_B[.default].weight
   *.lora_down[.weight] / *.lora_up[.weight]
   *.lora.down[.weight] / *.lora.up[.weight]
@@ -19,8 +20,6 @@ denoising, VAE, or fixed-rank Turbo loader is required.
 
 from __future__ import annotations
 
-import argparse
-import math
 import re
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -66,11 +65,11 @@ def shape_of(checkpoint, key):
 def classify_dimensions(a_shape, b_shape):
     if len(a_shape) != 2 or len(b_shape) != 2:
         return "not a pair of matrices"
+
     rank_a, input_width = a_shape
     output_width, rank_b = b_shape
+
     if rank_a != rank_b:
-        # Some exporters store transposed factors. Report this rather than
-        # silently transposing them.
         if a_shape[0] == b_shape[0]:
             return "possible transposed/exporter-specific layout"
         return f"rank mismatch (A rank {rank_a}, B rank {rank_b})"
@@ -81,6 +80,7 @@ def classify_dimensions(a_shape, b_shape):
     ]
     if matches:
         return "dimension match: " + ", ".join(matches)
+
     return (
         f"rank={rank_a}, input={input_width}, output={output_width}; "
         "does not match a currently catalogued H3 projection"
@@ -95,6 +95,7 @@ def inspect_file(path: Path, verbose: bool = False) -> bool:
     with safe_open(str(path), framework="pt", device="cpu") as checkpoint:
         metadata = checkpoint.metadata() or {}
         keys = list(checkpoint.keys())
+
         print(f"Tensor count: {len(keys)}")
         print("Metadata:")
         if metadata:
@@ -106,12 +107,14 @@ def inspect_file(path: Path, verbose: bool = False) -> bool:
         factors = defaultdict(dict)
         alpha_keys = {}
         unrecognized = []
+
         for key in keys:
             parsed = parse_factor_key(key)
             if parsed:
                 prefix, side = parsed
                 factors[prefix][side] = key
                 continue
+
             alpha_match = ALPHA_SUFFIX.match(key)
             if alpha_match:
                 alpha_keys[alpha_match.group(1)] = key
@@ -127,31 +130,46 @@ def inspect_file(path: Path, verbose: bool = False) -> bool:
         print("\nDiscovered LoRA factors:")
         if not factors:
             print("  No recognized A/B factor naming pattern found.")
+
         for prefix in sorted(factors):
             pair = factors[prefix]
+
             if "A" not in pair or "B" not in pair:
                 incomplete += 1
                 print(
                     f"  INCOMPLETE {prefix}: "
-                    f"A={pair.get('A', 'MISSING')} B={pair.get('B', 'MISSING')}"
+                    f"A={pair.get('A', 'MISSING')} "
+                    f"B={pair.get('B', 'MISSING')}"
                 )
                 continue
 
             a_key, b_key = pair["A"], pair["B"]
-            a_shape, b_shape = shape_of(checkpoint, a_key), shape_of(checkpoint, b_key)
+            a_shape = shape_of(checkpoint, a_key)
+            b_shape = shape_of(checkpoint, b_key)
             result = classify_dimensions(a_shape, b_shape)
             paired += 1
+
             if result.startswith("dimension match:"):
                 dimension_matches += 1
-            if len(a_shape) == 2 and len(b_shape) == 2 and a_shape[0] == b_shape[1]:
+
+            if (
+                len(a_shape) == 2
+                and len(b_shape) == 2
+                and a_shape[0] == b_shape[1]
+            ):
                 ranks[a_shape[0]] += 1
 
             alpha_key = alpha_keys.get(prefix)
             alpha_text = "not found"
             if alpha_key:
                 alpha_tensor = checkpoint.get_tensor(alpha_key).float()
-                if alpha_tensor.numel() == 1 and torch.isfinite(alpha_tensor).all():
-                    alpha_text = f"{float(alpha_tensor.item()):g} ({alpha_key})"
+                if (
+                    alpha_tensor.numel() == 1
+                    and torch.isfinite(alpha_tensor).all()
+                ):
+                    alpha_text = (
+                        f"{float(alpha_tensor.item()):g} ({alpha_key})"
+                    )
                 else:
                     alpha_text = f"INVALID shape/value ({alpha_key})"
 
@@ -179,7 +197,10 @@ def inspect_file(path: Path, verbose: bool = False) -> bool:
             for key in unrecognized if verbose else unrecognized[:30]:
                 print(f"  {key}")
             if not verbose and len(unrecognized) > 30:
-                print(f"  ... {len(unrecognized) - 30} more (use --verbose)")
+                print(
+                    f"  ... {len(unrecognized) - 30} more "
+                    "(set VERBOSE = True in main())"
+                )
 
         if pair_errors:
             print("\nStructural problems:")
@@ -191,49 +212,58 @@ def inspect_file(path: Path, verbose: bool = False) -> bool:
             print("  PASS: recognized factor pairs are structurally well-formed.")
         else:
             print("  REVIEW: one or more factor groups are missing or malformed.")
+
         if dimension_matches:
             print("  Some factor pairs match known H3 projection dimensions.")
         else:
             print("  No factor pair matched the catalogued H3 projection dimensions.")
+
         print(
-            "  This script does NOT claim runtime compatibility or apply the "
-            "LoRA to the transformer."
+            "  This script does NOT claim runtime compatibility or apply "
+            "the LoRA to the transformer."
         )
 
         return bool(paired and not incomplete and not pair_errors)
 
 
 def main():
-    parser = argparse.ArgumentParser(
-        description="Inspect one or more H3 LoRA safetensors checkpoints."
-    )
-    parser.add_argument(
-        "--lora", type=Path, action="append", required=True, metavar="PATH",
-        help="LoRA checkpoint; repeat to inspect multiple checkpoints.",
-    )
-    parser.add_argument(
-        "--verbose", action="store_true",
-        help="Print every unclassified tensor key.",
-    )
-    args = parser.parse_args()
+    # Add/remove checkpoint paths here. No command-line arguments needed.
+    LORA_PATHS = [
+        Path(r"C:\path\to\your\first_lora.safetensors"),
+        Path(r"C:\path\to\your\second_lora.safetensors"),
+    ]
+
+    # True prints every unclassified tensor key; False limits the list to 30.
+    VERBOSE = False
 
     all_passed = True
-    for path in args.lora:
+    inspected = 0
+
+    for path in LORA_PATHS:
         if not path.is_file():
             print(f"ERROR: checkpoint not found: {path}")
             all_passed = False
             continue
+
+        inspected += 1
         try:
-            all_passed = inspect_file(path, args.verbose) and all_passed
+            result = inspect_file(path, VERBOSE)
+            all_passed = result and all_passed
         except Exception as exc:
             print(f"ERROR inspecting {path}: {type(exc).__name__}: {exc}")
             all_passed = False
 
     print("\n" + "=" * 78)
-    print("OVERALL RESULT:", "STRUCTURAL PASS" if all_passed else "REVIEW REQUIRED")
-    print("Note: structural inspection is not proof of inference-engine support.")
+    if inspected == 0:
+        print("OVERALL RESULT: NO CHECKPOINTS INSPECTED")
+        print("Edit LORA_PATHS in main() with real .safetensors paths.")
+    else:
+        print(
+            "OVERALL RESULT:",
+            "STRUCTURAL PASS" if all_passed else "REVIEW REQUIRED",
+        )
+    print("Structural inspection is not proof of inference-engine support.")
     print("=" * 78)
-    raise SystemExit(0 if all_passed else 1)
 
 
 if __name__ == "__main__":
