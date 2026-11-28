@@ -24,7 +24,7 @@ DEVICE = torch.device("cuda:0")
 DTYPE = torch.float16
 
 # Keep canvases up to 512x512 in one spatial tile to avoid tile seams.
-TILE_SIZE = 512
+TILE_SIZE = 256
 TILE_OVERLAP = 64
 
 # Seven latent frames.
