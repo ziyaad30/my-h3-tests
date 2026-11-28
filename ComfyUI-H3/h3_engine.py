@@ -560,8 +560,7 @@ class H3InferenceEngine:
             gguf, "video", row_tile=CPU_ROW_TILE, token_tile=TOKEN_TILE
         )
         self.audio_projection = H3PatchProjection(
-            gguf, "audio", row_tile=CPU_ROW_TILE, token_tile=TOKEN_TILE,
-            lora=self.lora,
+            gguf, "audio", row_tile=CPU_ROW_TILE, token_tile=TOKEN_TILE
         )
         self.output_heads = H3OutputHeads(
             gguf, row_tile=CPU_ROW_TILE, token_tile=TOKEN_TILE,
