@@ -2,6 +2,7 @@
 
 from .h3_duration import H3SecondsToFrames
 from .h3_lora import H3LoRALoader
+from .h3_lora_stack import H3LoRAStackNode
 from .h3_mystic_lora import H3MysticLoRALoader
 from .h3_model_loader import H3ModelLoader
 from .h3_sampler_fl2va_beta import H3SamplerFL2VABeta
@@ -18,6 +19,7 @@ NODE_CLASS_MAPPINGS = {
     "H3SamplerResMultistepLatent": H3SamplerResMultistepLatent,
     "H3SamplerFL2VABeta": H3SamplerFL2VABeta,
     "H3LoRALoader": H3LoRALoader,
+    "H3LoRAStack": H3LoRAStackNode,
     "H3MysticLoRALoader": H3MysticLoRALoader,
     "H3VideoVAEDecodeTiled": H3VideoVAEDecodeTiled,
     "H3VideoVAEEncodeNative": H3VideoVAEEncodeNative,
@@ -32,6 +34,7 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     "H3SamplerResMultistepLatent": "H3 Sampler (BETA)",
     "H3SamplerFL2VABeta": "H3 Sampler (FL2VA Beta)",
     "H3LoRALoader": "H3 LoRA Loader",
+    "H3LoRAStack": "H3 LoRA Stack",
     "H3MysticLoRALoader": "H3 Mystic LoRA Loader",
     "H3VideoVAEDecodeTiled": "H3 VAE Decode (Tiled)",
     "H3VideoVAEEncodeNative": "Native VAE Encode - H3",
