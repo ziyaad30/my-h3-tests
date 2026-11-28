@@ -10,12 +10,15 @@ import types
 
 import torch
 
-from comfy.ldm.modules.attention import optimized_attention
+import torch.nn.functional as F
 
 
 def _h3_optimized_attention(self, query, key, value):
-    out = optimized_attention(
-        query, key, value, self.heads, skip_reshape=True
+    # Bypass ComfyUI's global attention dispatcher so SageAttention,
+    # FlashAttention, and xFormers cannot be selected for this H3 decoder.
+    # The ViT3D attention tensors are already [B, heads, sequence, head_dim].
+    out = F.scaled_dot_product_attention(
+        query, key, value, dropout_p=0.0, is_causal=False
     )
     return torch.nan_to_num(out)
 
