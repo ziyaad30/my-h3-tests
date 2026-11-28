@@ -44,9 +44,6 @@ LAST_IMAGE_PATH = None
 
 # First frame uses stretch.
 # Last frame uses aspect-preserving center crop.
-# Keep canvases up to 512x512 in one spatial tile to avoid tile seams.
-TILE_SIZE = 128
-TILE_OVERLAP = 64
 
 LATENT_CHANNELS = 24
 PATCH_SIZE = (1, 2, 2)
@@ -168,9 +165,6 @@ def load_streaming_encoder():
 
     # Keep weights in CPU RAM.
     encoder.to(device="cpu", dtype=DTYPE)
-
-    encoder.tile_size = TILE_SIZE
-    encoder.tile_overlap = TILE_OVERLAP
 
     print(
         "Retained residual indices:",
