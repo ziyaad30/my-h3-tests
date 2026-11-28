@@ -73,9 +73,11 @@ class H3LatentTail_prototype:
             _FRAME_PER_TOKEN[index % len(_FRAME_PER_TOKEN)]
             for index in range(start_index, video_t)
         )
+        # The video RoPE grid advances by FRAME_RESCALE * FRAME_PER_TOKEN;
+        # the audio grid advances one position per audio latent. Match those
+        # units directly (the full audio stream is independently sized at 40 Hz).
         audio_context_t = int(round(
-            _FRAME_RESCALE * frame_span_sum
-            * (40.0 / _DEFAULT_FPS) * (_DEFAULT_FPS / float(fps))
+            _FRAME_RESCALE * frame_span_sum * (_DEFAULT_FPS / float(fps))
         ))
         if audio_context_t < 1 or audio_context_t >= audio_t:
             raise ValueError(
