@@ -44,7 +44,8 @@ LAST_IMAGE_PATH = None
 
 # First frame uses stretch.
 # Last frame uses aspect-preserving center crop.
-TILE_SIZE = 128
+# Keep canvases up to 512x512 in one spatial tile to avoid tile seams.
+TILE_SIZE = 512
 TILE_OVERLAP = 64
 
 LATENT_CHANNELS = 24
