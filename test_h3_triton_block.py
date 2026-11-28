@@ -1,9 +1,8 @@
-"""Measure real-checkpoint H3 block error without hiding numerical outliers.
+"""Measure H3 block numerical differences and uncontaminated block timings.
 
-This is a diagnostic, not a quality approval. It captures identical Q/K/V
-inputs from a real checkpoint-backed block, compares attention outputs, then
-compares complete block outputs. It reports absolute-error percentiles,
-relative RMS error, and elementwise allclose results at several tolerances.
+Numerical capture and performance measurement are separate passes. Timed runs
+do not copy Q/K/V or attention outputs to the CPU. This remains a diagnostic,
+not a generation-quality approval.
 
 Default run:
     python test_h3_triton_block.py
@@ -62,12 +61,17 @@ def set_attention_mode(enabled: bool):
         os.environ.pop("H3_TRITON_ATTENTION", None)
 
 
-def run_block(ops, block, hidden, modulation, indices, positions, inv_freq, use_triton):
+def run_block(
+    ops, block, hidden, modulation, indices, positions, inv_freq,
+    use_triton, capture=False,
+):
     previous_env = os.environ.get("H3_TRITON_ATTENTION")
     original_attention = ops.streamed_attention
     captured = {}
 
     def capture_attention(q, k, v, *args, **kwargs):
+        # These device-to-host copies are intentionally restricted to the
+        # numerical-diagnostic pass. They must never be inside timed runs.
         captured["q"] = q.detach().float().cpu().clone()
         captured["k"] = k.detach().float().cpu().clone()
         captured["v"] = v.detach().float().cpu().clone()
@@ -77,7 +81,7 @@ def run_block(ops, block, hidden, modulation, indices, positions, inv_freq, use_
 
     try:
         set_attention_mode(use_triton)
-        ops.streamed_attention = capture_attention
+        ops.streamed_attention = capture_attention if capture else original_attention
         torch.cuda.synchronize()
         baseline_vram = torch.cuda.memory_allocated()
         torch.cuda.reset_peak_memory_stats()
@@ -220,14 +224,26 @@ def main():
             positions = torch.zeros(token_count, 3, dtype=torch.float32)
             positions[:, 0] = torch.arange(token_count, dtype=torch.float32)
 
-            # Warm both paths before timing so first-use CUDA/Triton setup
-            # does not unfairly dominate one side of the comparison.
-            print("Warming PyTorch path...", flush=True)
+            # Capture numerical diagnostics in separate, untimed passes.
+            # Their device-to-host copies must not contaminate performance data.
+            print("Capturing PyTorch numerical reference...", flush=True)
+            pt_output, _, _, pt = run_block(
+                ops, block, hidden, modulation_table, adaln_indices,
+                positions, inv_freq, False, capture=True,
+            )
+            print("Capturing Triton numerical candidate...", flush=True)
+            tr_output, _, _, tr = run_block(
+                ops, block, hidden, modulation_table, adaln_indices,
+                positions, inv_freq, True, capture=True,
+            )
+
+            # Warm both paths with capture disabled before measuring.
+            print("Warming PyTorch timing path...", flush=True)
             run_block(
                 ops, block, hidden, modulation_table, adaln_indices,
                 positions, inv_freq, False,
             )
-            print("Warming Triton path...", flush=True)
+            print("Warming Triton timing path...", flush=True)
             run_block(
                 ops, block, hidden, modulation_table, adaln_indices,
                 positions, inv_freq, True,
@@ -237,7 +253,6 @@ def main():
 
             timings = {"pytorch": [], "triton": []}
             peaks = {"pytorch": [], "triton": []}
-            results = {}
             for repeat in range(args.repeats):
                 # Alternate order to reduce systematic clock/order bias.
                 modes = (("pytorch", False), ("triton", True))
@@ -248,16 +263,14 @@ def main():
                         f"Timed run {repeat + 1}/{args.repeats}: {mode_name}",
                         flush=True,
                     )
-                    output, elapsed_ms, peak_mib, captured = run_block(
+                    output, elapsed_ms, peak_mib, _ = run_block(
                         ops, block, hidden, modulation_table, adaln_indices,
-                        positions, inv_freq, enabled,
+                        positions, inv_freq, enabled, capture=False,
                     )
                     timings[mode_name].append(elapsed_ms)
                     peaks[mode_name].append(peak_mib)
-                    results[mode_name] = (output, captured)
+                    del output
 
-            pt_output, pt = results["pytorch"]
-            tr_output, tr = results["triton"]
             pt_ms = statistics.median(timings["pytorch"])
             tr_ms = statistics.median(timings["triton"])
             pt_peak = max(peaks["pytorch"])
