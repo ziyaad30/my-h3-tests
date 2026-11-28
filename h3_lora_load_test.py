@@ -118,7 +118,7 @@ def summarize_factor_layout(factors, alpha_keys):
         group["targets"][target] += 1
         group["count"] += 1
 
-    print("\\nName/layout coverage (heuristic; based only on tensor-key text):")
+    print("\nName/layout coverage (heuristic; based only on tensor-key text):")
     print(f"  Pairs with matching per-prefix alpha tensor: {alpha_matches}/{len(factors)}")
     print("  Top-level namespaces:")
     for name, count in namespaces.most_common(12):
