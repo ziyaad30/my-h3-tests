@@ -7,6 +7,7 @@ from .h3_model_loader import H3ModelLoader
 from .h3_model_loader_prototype import H3ModelLoader_prototype
 from .h3_lora_prototype import H3LoRALoader_prototype
 from .h3_sampler_prototype import H3Sampler_prototype
+from .h3_extend_sampler_prototype import H3ExtendSampler_prototype
 from .h3_latent_extension_prototype import H3LatentTail_prototype, H3LatentMerge_prototype
 from .h3_sampler_fl2va_beta import H3SamplerFL2VABeta
 from .h3_sampler_res_multistep_latent import H3SamplerResMultistepLatent
@@ -22,6 +23,7 @@ NODE_CLASS_MAPPINGS = {
     "H3ModelLoader_prototype": H3ModelLoader_prototype,
     "H3LoRALoader_prototype": H3LoRALoader_prototype,
     "H3Sampler_prototype": H3Sampler_prototype,
+    "H3ExtendSampler_prototype": H3ExtendSampler_prototype,
     "H3LatentTail_prototype": H3LatentTail_prototype,
     "H3LatentMerge_prototype": H3LatentMerge_prototype,
     "H3SamplerResMultistepLatent": H3SamplerResMultistepLatent,
@@ -41,6 +43,7 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     "H3ModelLoader_prototype": "H3 Model Loader_prototype",
     "H3LoRALoader_prototype": "H3 LoRA Loader_prototype",
     "H3Sampler_prototype": "H3 Sampler_prototype",
+    "H3ExtendSampler_prototype": "H3 Extend Sampler_prototype",
     "H3LatentTail_prototype": "H3 Latent Tail_prototype",
     "H3LatentMerge_prototype": "H3 Latent Merge_prototype",
     "H3SamplerResMultistepLatent": "H3 Sampler (BETA)",
