@@ -109,44 +109,67 @@ class H3MysticLoRA:
     def _global_prefix(target):
         return f"diffusion_model.{target}"
 
-    @staticmethod
-    def _names(prefix):
-        return (
-            f"{prefix}.lora_A.default.weight",
-            f"{prefix}.lora_B.default.weight",
-        )
+    FACTOR_SUFFIXES = {
+        "A": (
+            ".lora_A.default.weight", ".lora_A.weight",
+            ".lora_down.weight", ".lora_down",
+            ".lora.down.weight", ".lora.down", ".down.weight",
+        ),
+        "B": (
+            ".lora_B.default.weight", ".lora_B.weight",
+            ".lora_up.weight", ".lora_up",
+            ".lora.up.weight", ".lora.up", ".up.weight",
+        ),
+    }
 
     def _expected(self):
-        shapes = {}
+        prefixes = {}
         for index in range(50):
             for target, (in_width, out_width) in BLOCK_TARGETS.items():
-                a, b = self._names(self._prefix(index, target))
-                shapes[a] = (RANK, in_width)
-                shapes[b] = (out_width, RANK)
+                prefixes[self._prefix(index, target)] = (
+                    (RANK, in_width), (out_width, RANK)
+                )
         for target, (in_width, out_width) in GLOBAL_TARGETS.items():
-            a, b = self._names(self._global_prefix(target))
-            shapes[a] = (RANK, in_width)
-            shapes[b] = (out_width, RANK)
-        return shapes
+            prefixes[self._global_prefix(target)] = (
+                (RANK, in_width), (out_width, RANK)
+            )
+        return prefixes
 
     def _validate(self):
         expected = self._expected()
+        self._factor_keys = {}
         with safe_open(str(self.path), framework="pt", device="cpu") as f:
             actual = set(f.keys())
-            missing = sorted(set(expected) - actual)
-            unexpected = sorted(actual - set(expected))
-            if missing or unexpected:
+            used = set()
+            for prefix, shapes in expected.items():
+                resolved = []
+                for side, shape in zip(("A", "B"), shapes):
+                    candidates = [
+                        prefix + suffix for suffix in self.FACTOR_SUFFIXES[side]
+                        if prefix + suffix in actual
+                    ]
+                    if len(candidates) != 1:
+                        raise ValueError(
+                            f"Mystic H3 LoRA expected exactly one {side} factor "
+                            f"for {prefix}, found {candidates}"
+                        )
+                    name = candidates[0]
+                    actual_shape = tuple(f.get_slice(name).get_shape())
+                    if actual_shape != shape:
+                        raise ValueError(
+                            f"Mystic H3 LoRA shape mismatch for {name}: "
+                            f"{actual_shape} != {shape}"
+                        )
+                    resolved.append(name)
+                    used.add(name)
+                self._factor_keys[prefix] = tuple(resolved)
+
+            unexpected = sorted(actual - used)
+            if unexpected:
                 raise ValueError(
-                    "Mystic H3 LoRA key inventory mismatch: "
-                    f"missing={missing[:8]}, unexpected={unexpected[:8]}"
+                    "Mystic H3 LoRA contains unsupported extra tensors: "
+                    f"{unexpected[:12]}"
                 )
-            for name, shape in expected.items():
-                actual_shape = tuple(f.get_slice(name).get_shape())
-                if actual_shape != shape:
-                    raise ValueError(
-                        f"Mystic H3 LoRA shape mismatch for {name}: "
-                        f"{actual_shape} != {shape}"
-                    )
         print(
             f"[H3 Mystic LoRA] Validated {self.path.name}: "
             f"50 blocks x 4 targets + 2 audio targets, rank={RANK}, "
@@ -160,7 +183,10 @@ class H3MysticLoRA:
             BLOCK_TARGETS[target] if target in BLOCK_TARGETS
             else GLOBAL_TARGETS[target]
         )
-        a_name, b_name = self._names(prefix)
+        try:
+            a_name, b_name = self._factor_keys[prefix]
+        except KeyError as exc:
+            raise KeyError(f"Mystic H3 LoRA target was not validated: {prefix}") from exc
         with safe_open(str(self.path), framework="pt", device="cpu") as f:
             a = f.get_tensor(a_name).to(device=device, dtype=torch.float32)
             b = f.get_tensor(b_name).to(device=device, dtype=torch.float32)
