@@ -23,6 +23,10 @@ CHECKPOINT = Path(
 DEVICE = torch.device("cuda:0")
 DTYPE = torch.float16
 
+# Keep canvases up to 512x512 in one spatial tile to avoid tile seams.
+TILE_SIZE = 512
+TILE_OVERLAP = 64
+
 # Seven latent frames.
 # 64 x 64 latent -> 1024 x 1024 pixels.
 LATENT_SHAPE = (1, 24, 7, 64, 64)
@@ -279,6 +283,8 @@ def decode_video_latents(latents, output_dir, checkpoint=None, fps=24):
     decoder.eval()
     decoder.requires_grad_(False)
     decoder.to(device="cpu", dtype=DTYPE)
+    decoder.tile_size = TILE_SIZE
+    decoder.tile_overlap = TILE_OVERLAP
     decoder.decoder.rope.materialize_buffer("cpu")
     decoder.decoder.forward = types.MethodType(streaming_forward, decoder.decoder)
     decoder._decode_clip = types.MethodType(streaming_decode_clip, decoder)
@@ -417,6 +423,8 @@ def decode_single_image_latent(latents, output_path, checkpoint=None):
     decoder.eval()
     decoder.requires_grad_(False)
     decoder.to(device="cpu", dtype=DTYPE)
+    decoder.tile_size = TILE_SIZE
+    decoder.tile_overlap = TILE_OVERLAP
     decoder.decoder.rope.materialize_buffer("cpu")
     decoder.decoder.forward = types.MethodType(streaming_forward, decoder.decoder)
     decoder._decode_clip = types.MethodType(streaming_decode_clip, decoder)
@@ -511,6 +519,8 @@ def main():
 
     # Keep model weights in CPU RAM as FP16.
     decoder.to(device="cpu", dtype=DTYPE)
+    decoder.tile_size = TILE_SIZE
+    decoder.tile_overlap = TILE_OVERLAP
 
     # Restore FP32 rotary frequency buffer.
     decoder.decoder.rope.materialize_buffer("cpu")
