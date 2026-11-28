@@ -531,8 +531,29 @@ class H3InferenceEngine:
         print_tensor_stats: bool = False,
         print_block_progress: bool = True,
         print_memory_stats: bool = False,
+        video_context: torch.Tensor | None = None,
+        audio_context: torch.Tensor | None = None,
+        video_frame_offset: int = 0,
+        audio_frame_offset: int = 0,
     ):
         self.gguf = gguf
+        self.video_context = video_context
+        self.audio_context = audio_context
+        self.video_frame_offset = int(video_frame_offset)
+        self.audio_frame_offset = int(audio_frame_offset)
+        if (video_context is None) != (audio_context is None):
+            raise ValueError("Extension requires both video and audio context latents.")
+        if video_context is not None:
+            require(video_context.ndim == 5 and tuple(video_context.shape[:2]) == (1, 24),
+                    "Video context must have shape [1,24,T,H,W].")
+            require(tuple(video_context.shape[-2:]) == (latent_h, latent_w),
+                    "Video context spatial dimensions must match the extension.")
+            require(audio_context.ndim == 4 and tuple(audio_context.shape[:3]) == (1, 32, 2),
+                    "Audio context must have shape [1,32,2,T].")
+            require(video_context.shape[2] > 0 and audio_context.shape[3] > 0,
+                    "Extension context latents cannot be empty.")
+            require(bool(torch.isfinite(video_context).all().item()) and bool(torch.isfinite(audio_context).all().item()),
+                    "Extension context contains NaN/Inf.")
         self.print_tensor_stats = bool(print_tensor_stats)
         self.print_block_progress = bool(print_block_progress)
         self.print_memory_stats = bool(print_memory_stats)
@@ -569,6 +590,10 @@ class H3InferenceEngine:
             audio_t=audio_t,
             keyframes=keyframes,
             fps=fps,
+            video_context_t=0 if video_context is None else int(video_context.shape[2]),
+            audio_context_t=0 if audio_context is None else int(audio_context.shape[3]),
+            video_frame_offset=self.video_frame_offset,
+            audio_frame_offset=self.audio_frame_offset,
         )
 
         self.position_ids = self.layout["position_ids"]
@@ -654,6 +679,30 @@ class H3InferenceEngine:
             )
             del rows, noise, embedded
 
+        self.video_context_embed = None
+        self.audio_context_embed = None
+        self.fixed_context_indices = None
+        self.fixed_context_hidden = None
+        if video_context is not None:
+            video_rows = patchify_video(video_context.detach().float().cpu())
+            audio_rows = pack_audio(audio_context.detach().float().cpu())
+            self.video_context_embed = self.video_projection(video_rows).contiguous()
+            self.audio_context_embed = self.audio_projection(audio_rows).contiguous()
+            vc_start, vc_end = self.layout["video_context_segments"][0]
+            ac_start, ac_end = self.layout["audio_context_segments"][0]
+            require(self.video_context_embed.shape[0] == vc_end - vc_start,
+                    "Video context embedding row count mismatch.")
+            require(self.audio_context_embed.shape[0] == ac_end - ac_start,
+                    "Audio context embedding row count mismatch.")
+            self.fixed_context_indices = torch.cat((
+                torch.arange(vc_start, vc_end, dtype=torch.long),
+                torch.arange(ac_start, ac_end, dtype=torch.long),
+            ))
+            self.fixed_context_hidden = torch.cat((
+                self.video_context_embed, self.audio_context_embed
+            ), dim=0).contiguous()
+            del video_rows, audio_rows
+
         self.latent_t = latent_t
         self.latent_h = latent_h
         self.latent_w = latent_w
@@ -692,8 +741,10 @@ class H3InferenceEngine:
         for start, end, kind in self.layout["segments"]:
             if kind == "text":
                 tag, timestep_value = TEXT, t_video
-            elif kind == "cond":
+            elif kind in ("cond", "cond_video"):
                 tag, timestep_value = VIDEO, t_condition
+            elif kind == "cond_audio":
+                tag, timestep_value = AUDIO, t_audio
             elif kind == "audio":
                 tag, timestep_value = AUDIO, t_audio
             elif kind == "video":
@@ -780,6 +831,11 @@ class H3InferenceEngine:
             self.layout["keyframe_segments"],
         ):
             hidden[start:end] = embedded
+        if self.video_context_embed is not None:
+            (vc_start, vc_end), = self.layout["video_context_segments"]
+            (ac_start, ac_end), = self.layout["audio_context_segments"]
+            hidden[vc_start:vc_end] = self.video_context_embed
+            hidden[ac_start:ac_end] = self.audio_context_embed
 
         audio_start = self.layout["audio_start"]
         audio_end = self.layout["audio_end"]
@@ -853,6 +909,10 @@ class H3InferenceEngine:
                     self.position_ids,
                     self.inv_freq,
                 )
+                if self.fixed_context_indices is not None:
+                    hidden.index_copy_(
+                        0, self.fixed_context_indices, self.fixed_context_hidden
+                    )
             finally:
                 block.lora = None
                 # Return the block's norm buffers and projection device to CPU
