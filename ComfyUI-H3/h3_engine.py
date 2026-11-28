@@ -838,7 +838,9 @@ class H3InferenceEngine:
                 block.to(device="cpu")
 
             del modulation_table, adaln_indices
-            torch.cuda.synchronize()
+            # block() returns its hidden states to the original CPU device
+            # with a blocking transfer, so an additional device-wide sync
+            # here would only add another full CUDA pipeline stall.
 
             # Report each completed transformer block to ComfyUI. The node's
             # callback also checks the global interrupt flag, so Cancel is
