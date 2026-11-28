@@ -140,8 +140,15 @@ def main():
                         default=Path(__file__).resolve().parent / "ComfyUI-H3")
     parser.add_argument("--checkpoint", type=Path, default=Path(DEFAULT_CHECKPOINT))
     parser.add_argument("--block-index", type=int, default=0)
-    parser.add_argument("--tokens", type=int, nargs="+", default=[3, 16, 32, 64, 128, 256, 512],
-                        help="Synthetic packed token counts to test.")
+    parser.add_argument(
+        "--tokens", type=int, nargs="+", default=[915, 1426],
+        help=(
+            "Synthetic packed token counts to test. Defaults are the verified "
+            "sequence-length bounds for the registered H3SamplerResMultistepLatent "
+            "node defaults (480x256, 22 frames, 24 FPS), with no keyframes and "
+            "1..512 text tokens."
+        ),
+    )
     parser.add_argument("--repeats", type=int, default=3,
                         help="Timed runs per attention mode after one warmup run.")
     args = parser.parse_args()
