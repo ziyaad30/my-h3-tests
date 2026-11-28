@@ -163,6 +163,11 @@ def load_streaming_encoder():
     encoder.eval()
     encoder.requires_grad_(False)
 
+    # GTX 1650 4GB: keep encoder spatial tiles bounded.
+    # The checkpoint default is 256, but that tile can exceed available VRAM.
+    encoder.tile_size = 128
+    encoder.tile_overlap = 64
+
     # Keep weights in CPU RAM.
     encoder.to(device="cpu", dtype=DTYPE)
 
