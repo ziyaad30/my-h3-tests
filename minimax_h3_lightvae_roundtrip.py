@@ -175,6 +175,10 @@ def main():
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     source_image, still_tensor = load_source_image()
 
+    resize_check_path = OUTPUT_DIR / "scalerack_input_before_vae.png"
+    source_image.save(resize_check_path)
+    print("Saved pre-VAE resized image:", resize_check_path)
+
     print("\n========== H3 LIGHTVAE-LITE ROUND TRIP ==========")
     print("GPU:", torch.cuda.get_device_name(0))
     print("PyTorch:", torch.__version__)
