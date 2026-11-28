@@ -1,21 +1,27 @@
 """Beta native-ComfyUI H3 video VAE decoder.
 
-Keeps the native H3 VAE decode path and routes decoder attention through
-ComfyUI optimized_attention. The tiled path also preserves global H3 rotary
-positions across spatial tiles and blends against already-composited neighbours.
+Keeps the native H3 VAE decode path but uses PyTorch SDPA directly for decoder
+attention, avoiding ComfyUI's optimized_attention backend dispatch (including
+SageAttention). The tiled path preserves global H3 rotary positions across
+spatial tiles and blends against already-composited neighbours.
 """
 from __future__ import annotations
 
 import types
 
 import torch
-
-from comfy.ldm.modules.attention import optimized_attention
+import torch.nn.functional as F
 
 
 def _h3_optimized_attention(self, query, key, value):
-    out = optimized_attention(
-        query, key, value, self.heads, skip_reshape=True
+    # Native H3 attention supplies [B, heads, sequence, head_dim].
+    # Call PyTorch SDPA directly so ComfyUI's global SageAttention selection
+    # cannot intercept this VAE attention operation.
+    out = F.scaled_dot_product_attention(
+        query, key, value, dropout_p=0.0
+    )
+    out = out.transpose(1, 2).reshape(
+        query.shape[0], query.shape[2], -1
     )
     return torch.nan_to_num(out)
 
