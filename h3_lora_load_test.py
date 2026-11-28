@@ -87,7 +87,7 @@ def classify_dimensions(a_shape, b_shape):
     )
 
 
-def inspect_file(path: Path, verbose: bool = False) -> bool:
+def inspect_file(path: Path, show_details: bool = False, verbose: bool = False) -> bool:
     print("\n" + "=" * 78)
     print(f"CHECKPOINT: {path}")
     print("=" * 78)
@@ -127,7 +127,8 @@ def inspect_file(path: Path, verbose: bool = False) -> bool:
         ranks = Counter()
         pair_errors = []
 
-        print("\nDiscovered LoRA factors:")
+        if show_details:
+            print("\nDiscovered LoRA factors:")
         if not factors:
             print("  No recognized A/B factor naming pattern found.")
 
@@ -159,25 +160,26 @@ def inspect_file(path: Path, verbose: bool = False) -> bool:
             ):
                 ranks[a_shape[0]] += 1
 
-            alpha_key = alpha_keys.get(prefix)
-            alpha_text = "not found"
-            if alpha_key:
-                alpha_tensor = checkpoint.get_tensor(alpha_key).float()
-                if (
-                    alpha_tensor.numel() == 1
-                    and torch.isfinite(alpha_tensor).all()
-                ):
-                    alpha_text = (
-                        f"{float(alpha_tensor.item()):g} ({alpha_key})"
-                    )
-                else:
-                    alpha_text = f"INVALID shape/value ({alpha_key})"
+            if show_details:
+                alpha_key = alpha_keys.get(prefix)
+                alpha_text = "not found"
+                if alpha_key:
+                    alpha_tensor = checkpoint.get_tensor(alpha_key).float()
+                    if (
+                        alpha_tensor.numel() == 1
+                        and torch.isfinite(alpha_tensor).all()
+                    ):
+                        alpha_text = (
+                            f"{float(alpha_tensor.item()):g} ({alpha_key})"
+                        )
+                    else:
+                        alpha_text = f"INVALID shape/value ({alpha_key})"
 
-            print(f"  {prefix}")
-            print(f"    A: {a_key} {a_shape}")
-            print(f"    B: {b_key} {b_shape}")
-            print(f"    {result}")
-            print(f"    alpha: {alpha_text}")
+                print(f"  {prefix}")
+                print(f"    A: {a_key} {a_shape}")
+                print(f"    B: {b_key} {b_shape}")
+                print(f"    {result}")
+                print(f"    alpha: {alpha_text}")
 
             if len(a_shape) != 2 or len(b_shape) != 2:
                 pair_errors.append(f"{prefix}: factors must both be 2D")
@@ -192,7 +194,7 @@ def inspect_file(path: Path, verbose: bool = False) -> bool:
         print(f"  Rank distribution:        {dict(sorted(ranks.items())) or '(none)'}")
         print(f"  Unclassified tensors:     {len(unrecognized)}")
 
-        if unrecognized:
+        if show_details and unrecognized:
             print("\nUnclassified tensor keys:")
             for key in unrecognized if verbose else unrecognized[:30]:
                 print(f"  {key}")
@@ -207,21 +209,22 @@ def inspect_file(path: Path, verbose: bool = False) -> bool:
             for error in pair_errors:
                 print(f"  ERROR: {error}")
 
-        print("\nAssessment:")
-        if paired and not incomplete and not pair_errors:
-            print("  PASS: recognized factor pairs are structurally well-formed.")
-        else:
-            print("  REVIEW: one or more factor groups are missing or malformed.")
+        if pair_errors:
+            print("\nStructural problems:")
+            for error in pair_errors:
+                print(f"  ERROR: {error}")
 
-        if dimension_matches:
-            print("  Some factor pairs match known H3 projection dimensions.")
-        else:
-            print("  No factor pair matched the catalogued H3 projection dimensions.")
+        if show_details:
+            print("\nAssessment:")
+            if paired and not incomplete and not pair_errors:
+                print("  PASS: recognized factor pairs are structurally well-formed.")
+            else:
+                print("  REVIEW: one or more factor groups are missing or malformed.")
 
-        print(
-            "  This script does NOT claim runtime compatibility or apply "
-            "the LoRA to the transformer."
-        )
+            if dimension_matches:
+                print("  Some factor pairs match known H3 projection dimensions.")
+            else:
+                print("  No factor pair matched the catalogued H3 projection dimensions.")
 
         return bool(paired and not incomplete and not pair_errors)
 
@@ -233,7 +236,11 @@ def main():
         Path(r"C:\path\to\your\second_lora.safetensors"),
     ]
 
-    # True prints every unclassified tensor key; False limits the list to 30.
+    # False prints only concise per-checkpoint summaries.
+    # True prints every recognized factor pair, including tensor names/shapes.
+    SHOW_DETAILS = False
+
+    # Used only when SHOW_DETAILS is True: print all unknown tensor keys.
     VERBOSE = False
 
     all_passed = True
@@ -247,7 +254,7 @@ def main():
 
         inspected += 1
         try:
-            result = inspect_file(path, VERBOSE)
+            result = inspect_file(path, SHOW_DETAILS, VERBOSE)
             all_passed = result and all_passed
         except Exception as exc:
             print(f"ERROR inspecting {path}: {type(exc).__name__}: {exc}")
