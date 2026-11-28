@@ -16,6 +16,7 @@ import argparse
 import gc
 import importlib
 import os
+import statistics
 import sys
 import time
 import types
@@ -71,11 +72,17 @@ def run_block(ops, block, hidden, modulation, indices, positions, inv_freq, use_
     try:
         set_attention_mode(use_triton)
         ops.streamed_attention = capture_attention
+        torch.cuda.synchronize()
+        baseline_vram = torch.cuda.memory_allocated()
+        torch.cuda.reset_peak_memory_stats()
         start = time.perf_counter()
         output = block(hidden, modulation, indices, positions, inv_freq)
         torch.cuda.synchronize()
         elapsed_ms = (time.perf_counter() - start) * 1000.0
-        return output.detach().cpu().clone(), elapsed_ms, captured
+        peak_extra_mib = max(
+            0, torch.cuda.max_memory_allocated() - baseline_vram
+        ) / (1024.0 ** 2)
+        return output.detach().cpu().clone(), elapsed_ms, peak_extra_mib, captured
     finally:
         ops.streamed_attention = original_attention
         if previous_env is None:
@@ -133,8 +140,10 @@ def main():
                         default=Path(__file__).resolve().parent / "ComfyUI-H3")
     parser.add_argument("--checkpoint", type=Path, default=Path(DEFAULT_CHECKPOINT))
     parser.add_argument("--block-index", type=int, default=0)
-    parser.add_argument("--tokens", type=int, nargs="+", default=[3, 16],
+    parser.add_argument("--tokens", type=int, nargs="+", default=[3, 16, 32, 64],
                         help="Synthetic packed token counts to test.")
+    parser.add_argument("--repeats", type=int, default=2,
+                        help="Timed runs per attention mode after one warmup run.")
     args = parser.parse_args()
 
     if not torch.cuda.is_available():
@@ -146,6 +155,8 @@ def main():
         raise RuntimeError(f"Expected Triton 3.2.x; got {triton.__version__}.")
     if not args.tokens or any(n < 1 for n in args.tokens):
         raise ValueError("Every --tokens value must be >= 1.")
+    if args.repeats < 1:
+        raise ValueError("--repeats must be >= 1.")
     if not args.checkpoint.is_file():
         raise FileNotFoundError(args.checkpoint)
 
@@ -196,16 +207,48 @@ def main():
             positions = torch.zeros(token_count, 3, dtype=torch.float32)
             positions[:, 0] = torch.arange(token_count, dtype=torch.float32)
 
-            print("Running PyTorch attention/block...", flush=True)
-            pt_output, pt_ms, pt = run_block(
+            # Warm both paths before timing so first-use CUDA/Triton setup
+            # does not unfairly dominate one side of the comparison.
+            print("Warming PyTorch path...", flush=True)
+            run_block(
                 ops, block, hidden, modulation_table, adaln_indices,
                 positions, inv_freq, False,
             )
-            print("Running Triton attention/block...", flush=True)
-            tr_output, tr_ms, tr = run_block(
+            print("Warming Triton path...", flush=True)
+            run_block(
                 ops, block, hidden, modulation_table, adaln_indices,
                 positions, inv_freq, True,
             )
+            gc.collect()
+            torch.cuda.empty_cache()
+
+            timings = {"pytorch": [], "triton": []}
+            peaks = {"pytorch": [], "triton": []}
+            results = {}
+            for repeat in range(args.repeats):
+                # Alternate order to reduce systematic clock/order bias.
+                modes = (("pytorch", False), ("triton", True))
+                if repeat % 2:
+                    modes = tuple(reversed(modes))
+                for mode_name, enabled in modes:
+                    print(
+                        f"Timed run {repeat + 1}/{args.repeats}: {mode_name}",
+                        flush=True,
+                    )
+                    output, elapsed_ms, peak_mib, captured = run_block(
+                        ops, block, hidden, modulation_table, adaln_indices,
+                        positions, inv_freq, enabled,
+                    )
+                    timings[mode_name].append(elapsed_ms)
+                    peaks[mode_name].append(peak_mib)
+                    results[mode_name] = (output, captured)
+
+            pt_output, pt = results["pytorch"]
+            tr_output, tr = results["triton"]
+            pt_ms = statistics.median(timings["pytorch"])
+            tr_ms = statistics.median(timings["triton"])
+            pt_peak = max(peaks["pytorch"])
+            tr_peak = max(peaks["triton"])
 
             for name in ("q", "k", "v"):
                 if name not in pt or name not in tr:
@@ -220,9 +263,12 @@ def main():
                     pt["attention_output"], tr["attention_output"])
             compare("Full transformer block comparison", pt_output, tr_output)
 
-            print(f"\nPyTorch full-block latency: {pt_ms:.3f} ms")
+            print(f"\nTimed repetitions per path: {args.repeats} (median latency)")
+            print(f"PyTorch full-block latency: {pt_ms:.3f} ms")
             print(f"Triton full-block latency:  {tr_ms:.3f} ms")
             print(f"Full-block speed ratio:    {pt_ms / tr_ms:.3f}x")
+            print(f"PyTorch peak additional VRAM: {pt_peak:.2f} MiB")
+            print(f"Triton peak additional VRAM:  {tr_peak:.2f} MiB")
 
             del modulation_table, adaln_indices, hidden, positions
             del pt_output, tr_output, pt, tr
