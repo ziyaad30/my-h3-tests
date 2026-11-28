@@ -5,8 +5,14 @@ inputs from a real checkpoint-backed block, compares attention outputs, then
 compares complete block outputs. It reports absolute-error percentiles,
 relative RMS error, and elementwise allclose results at several tolerances.
 
-Run:
+Default run:
     python test_h3_triton_block.py
+
+The default token counts (915 and 1426) are derived from the registered
+H3SamplerResMultistepLatent node defaults: 480x256, 22 frames, 24 FPS,
+no keyframes, and text conditioning between 1 and 512 tokens.
+
+Override the counts explicitly when needed:
     python test_h3_triton_block.py --tokens 3 16
 """
 
