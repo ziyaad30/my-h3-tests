@@ -85,8 +85,13 @@ class H3LatentTail_prototype:
 
         video_prefix = video[:, :, :start_index].contiguous()
         video_context = video[:, :, start_index:].contiguous()
-        audio_prefix = audio[:, :, :, :audio_t - audio_context_t].contiguous()
-        audio_context = audio[:, :, :, audio_t - audio_context_t:].contiguous()
+        audio_prefix_t = audio_t - audio_context_t
+        audio_prefix = audio[:, :, :, :audio_prefix_t].contiguous()
+        audio_context = audio[:, :, :, audio_prefix_t:].contiguous()
+        video_time_offset = _FRAME_RESCALE * sum(
+            _FRAME_PER_TOKEN[index % len(_FRAME_PER_TOKEN)]
+            for index in range(start_index)
+        ) * (_DEFAULT_FPS / float(fps))
 
         print(
             "[H3 Latent Tail_prototype] Split aligned context: "
@@ -100,8 +105,9 @@ class H3LatentTail_prototype:
         return (
             {"samples": video_prefix},
             {"samples": audio_prefix},
-            {"samples": video_context},
-            {"samples": audio_context},
+            {"samples": video_context, "h3_video_frame_offset": start_index,
+             "h3_video_time_offset": video_time_offset},
+            {"samples": audio_context, "h3_audio_frame_offset": audio_prefix_t},
         )
 
 
