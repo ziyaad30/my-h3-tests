@@ -1,27 +1,21 @@
 """Beta native-ComfyUI H3 video VAE decoder.
 
-Keeps the native H3 VAE decode path but uses PyTorch SDPA directly for decoder
-attention, avoiding ComfyUI's optimized_attention backend dispatch (including
-SageAttention). The tiled path preserves global H3 rotary positions across
-spatial tiles and blends against already-composited neighbours.
+Keeps the native H3 VAE decode path and routes decoder attention through
+ComfyUI optimized_attention. The tiled path also preserves global H3 rotary
+positions across spatial tiles and blends against already-composited neighbours.
 """
 from __future__ import annotations
 
 import types
 
 import torch
-import torch.nn.functional as F
+
+from comfy.ldm.modules.attention import optimized_attention
 
 
 def _h3_optimized_attention(self, query, key, value):
-    # Native H3 attention supplies [B, heads, sequence, head_dim].
-    # Call PyTorch SDPA directly so ComfyUI's global SageAttention selection
-    # cannot intercept this VAE attention operation.
-    out = F.scaled_dot_product_attention(
-        query, key, value, dropout_p=0.0
-    )
-    out = out.transpose(1, 2).reshape(
-        query.shape[0], query.shape[2], -1
+    out = optimized_attention(
+        query, key, value, self.heads, skip_reshape=True
     )
     return torch.nan_to_num(out)
 
@@ -394,7 +388,7 @@ class H3VideoVAEDecodeBeta:
             )
             print(
                 "[H3 Video VAE BETA] Decoding "
-                f"{tuple(samples.shape)} with PyTorch SDPA (SageAttention bypassed); "
+                f"{tuple(samples.shape)} with ComfyUI optimized_attention; "
                 f"patched {len(patched_attention)} decoder blocks; "
                 "global tile RoPE positions and composited overlap blending; "
                 f"{mode}.",
@@ -446,7 +440,7 @@ class H3VideoVAEDecodeBeta:
         ).contiguous()
 
         diagnostic = (
-            "BETA decode completed with PyTorch SDPA (SageAttention bypassed); "
+            "BETA decode completed with ComfyUI optimized_attention; "
             f"patched {len(patched_attention)} H3 attention blocks; "
             "global tile RoPE coordinates and composited overlap blending; "
             f"spatial tiling={'on' if tiling else 'off'}, "
