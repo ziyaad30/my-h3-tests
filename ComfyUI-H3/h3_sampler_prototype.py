@@ -46,7 +46,7 @@ class H3Sampler_prototype:
     RETURN_TYPES = ("LATENT", "LATENT")
     RETURN_NAMES = ("video_latent", "audio_latent")
     FUNCTION = "sample"
-    CATEGORY = "MiniMax H3/Sampling"
+    CATEGORY = "MiniMax H3/Prototype"
     TITLE = "H3 Sampler_prototype (RES Multistep - Native VAE Latents)"
 
     @torch.inference_mode()
@@ -94,7 +94,7 @@ class H3Sampler_prototype:
 
         if lora is None and steps < 20:
             print(
-                "[H3 sampler warning] No LoRA is connected and RES Multistep is experimental. "
+                "[H3 sampler_prototype warning] No LoRA is connected and RES Multistep is experimental. "
                 "For the base H3 checkpoint, use the standard H3 Sampler (Euler) with "
                 "the reference 50-step default; low-step RES output is not a validated base-model path.",
                 flush=True,
@@ -165,7 +165,7 @@ class H3Sampler_prototype:
                 stats = gguf.memory_stats.snapshot()
                 mib = 1024.0 * 1024.0
                 print(
-                    "[H3 Sampler RES Multistep - Native VAE Latents] "
+                    "[H3 Sampler_prototype - Native VAE Latents] "
                     f"peak streamed tile: {stats['peak_vram_bytes'] / mib:.2f} MiB; "
                     f"host staging: {stats['active_host_bytes'] / mib:.2f} MiB active "
                     f"(peak {stats['peak_host_bytes'] / mib:.2f} MiB); "
@@ -181,7 +181,7 @@ class H3Sampler_prototype:
             comfy.model_management.load_models_gpu([model], memory_required=0)
 
             print(
-                f"[H3 Sampler RES Multistep] {width}x{height}, {frames} frames at {fps:g} FPS, "
+                f"[H3 Sampler_prototype RES Multistep] {width}x{height}, {frames} frames at {fps:g} FPS, "
                 f"{steps} evaluations, video shift={video_shift:g}, "
                 f"audio shift={audio_shift:g}, seed={seed}; "
                 f"RAM trim={'on' if trim_working_set else 'off'}"
