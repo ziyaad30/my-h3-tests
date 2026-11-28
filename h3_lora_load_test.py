@@ -97,12 +97,13 @@ def inspect_file(path: Path, show_details: bool = False, verbose: bool = False) 
         keys = list(checkpoint.keys())
 
         print(f"Tensor count: {len(keys)}")
-        print("Metadata:")
-        if metadata:
-            for key in sorted(metadata):
-                print(f"  {key} = {metadata[key]}")
-        else:
-            print("  (none)")
+        if show_details:
+            print("Metadata:")
+            if metadata:
+                for key in sorted(metadata):
+                    print(f"  {key} = {metadata[key]}")
+            else:
+                print("  (none)")
 
         factors = defaultdict(dict)
         alpha_keys = {}
