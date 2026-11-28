@@ -256,13 +256,13 @@ def frame_grid(latent_h: int, latent_w: int):
     return coordinates, w_axis
 
 
-def video_time_grid(latent_t: int, origin: float, fps: float = DEFAULT_FPS) -> torch.Tensor:
+def video_time_grid(latent_t: int, origin: float, fps: float = DEFAULT_FPS, frame_offset: int = 0) -> torch.Tensor:
     if not math.isfinite(float(fps)) or fps <= 0:
         raise ValueError(f"fps must be a positive finite number, got {fps}")
     temporal_scale = DEFAULT_FPS / float(fps)
     spans = torch.tensor(
         [
-            FRAME_RESCALE * FRAME_PER_TOKEN[index % len(FRAME_PER_TOKEN)] * temporal_scale
+            FRAME_RESCALE * FRAME_PER_TOKEN[(frame_offset + index) % len(FRAME_PER_TOKEN)] * temporal_scale
             for index in range(latent_t)
         ],
         dtype=torch.float64,
@@ -272,11 +272,11 @@ def video_time_grid(latent_t: int, origin: float, fps: float = DEFAULT_FPS) -> t
     )
 
 
-def video_grid(latent_t: int, frame_coordinates: torch.Tensor, origin: float, fps: float = DEFAULT_FPS):
+def video_grid(latent_t: int, frame_coordinates: torch.Tensor, origin: float, fps: float = DEFAULT_FPS, frame_offset: int = 0):
     result = torch.empty(
         latent_t, frame_coordinates.shape[0], 3, dtype=torch.float64
     )
-    result[:, :, 0] = video_time_grid(latent_t, origin, fps)[:, None]
+    result[:, :, 0] = video_time_grid(latent_t, origin, fps, frame_offset=frame_offset)[:, None]
     result[:, :, 1:] = frame_coordinates[None]
     return result.reshape(-1, 3)
 
@@ -302,6 +302,10 @@ def build_packed_layout(
     audio_t: int,
     keyframes: list[dict],
     fps: float = DEFAULT_FPS,
+    video_context_t: int = 0,
+    audio_context_t: int = 0,
+    video_frame_offset: int = 0,
+    audio_frame_offset: int = 0,
 ) -> dict:
     if not math.isfinite(float(fps)) or fps <= 0:
         raise ValueError(f"fps must be a positive finite number, got {fps}")
@@ -341,13 +345,29 @@ def build_packed_layout(
         )
         row = end
 
+    video_context_segments = []
+    audio_context_segments = []
+    if video_context_t:
+        count = video_context_t * frame_rows
+        start, end = row, row + count
+        video_context_segments.append((start, end))
+        segments.append((start, end, "cond_video"))
+        positions.append(video_grid(video_context_t, frame_coordinates, origin, fps, frame_offset=video_frame_offset))
+        row = end
+    if audio_context_t:
+        start, end = row, row + audio_context_t * 2
+        audio_context_segments.append((start, end))
+        segments.append((start, end, "cond_audio"))
+        positions.append(audio_grid(audio_context_t, origin + audio_frame_offset, float(width_axis[0]), float(width_axis[-1])))
+        row = end
+
     audio_start = row
     audio_end = audio_start + audio_t * 2
     segments.append((audio_start, audio_end, "audio"))
     positions.append(
         audio_grid(
             audio_t,
-            origin,
+            origin + audio_frame_offset + audio_context_t,
             float(width_axis[0]),
             float(width_axis[-1]),
         )
@@ -358,7 +378,7 @@ def build_packed_layout(
     video_count = latent_t * frame_rows
     video_end = video_start + video_count
     segments.append((video_start, video_end, "video"))
-    positions.append(video_grid(latent_t, frame_coordinates, origin, fps))
+    positions.append(video_grid(latent_t, frame_coordinates, origin, fps, frame_offset=video_frame_offset + video_context_t))
     row = video_end
 
     position_ids = torch.cat(positions, dim=0)
@@ -367,6 +387,8 @@ def build_packed_layout(
     return {
         "segments": segments,
         "keyframe_segments": keyframe_segments,
+        "video_context_segments": video_context_segments,
+        "audio_context_segments": audio_context_segments,
         "position_ids": position_ids,
         "seq_len": row,
         "audio_start": audio_start,
