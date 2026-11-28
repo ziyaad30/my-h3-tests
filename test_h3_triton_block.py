@@ -30,7 +30,7 @@ import triton
 PACKAGE_NAME = "_h3_triton_block_test"
 DEFAULT_CHECKPOINT = (
     r"C:\Users\User\PycharmProjects\pythonProject\models\diffusion_models"
-    r"\minimax_h3_fl2va_pruned-Q2_K.gguf"
+    r"\minimax_h3_fl2va_pruned-Q3_K.gguf"
 )
 
 HIDDEN_SIZE = 5376
