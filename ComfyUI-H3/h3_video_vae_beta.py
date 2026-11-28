@@ -1,7 +1,8 @@
 """Beta native-ComfyUI H3 video VAE decoder.
 
-Keeps the native H3 VAE decode path and routes decoder attention through
-ComfyUI optimized_attention. The tiled path also preserves global H3 rotary
+Keeps the native H3 VAE decode path and routes decoder attention directly
+through PyTorch scaled_dot_product_attention, bypassing ComfyUI's SageAttention
+dispatcher. The tiled path also preserves global H3 rotary
 positions across spatial tiles and blends against already-composited neighbours.
 """
 from __future__ import annotations
@@ -391,7 +392,7 @@ class H3VideoVAEDecodeBeta:
             )
             print(
                 "[H3 Video VAE BETA] Decoding "
-                f"{tuple(samples.shape)} with ComfyUI optimized_attention; "
+                f"{tuple(samples.shape)} with PyTorch scaled_dot_product_attention; "
                 f"patched {len(patched_attention)} decoder blocks; "
                 "global tile RoPE positions and composited overlap blending; "
                 f"{mode}.",
@@ -443,7 +444,7 @@ class H3VideoVAEDecodeBeta:
         ).contiguous()
 
         diagnostic = (
-            "BETA decode completed with ComfyUI optimized_attention; "
+            "BETA decode completed with PyTorch scaled_dot_product_attention; "
             f"patched {len(patched_attention)} H3 attention blocks; "
             "global tile RoPE coordinates and composited overlap blending; "
             f"spatial tiling={'on' if tiling else 'off'}, "
