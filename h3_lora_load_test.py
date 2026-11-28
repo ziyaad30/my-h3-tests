@@ -87,6 +87,75 @@ def classify_dimensions(a_shape, b_shape):
     )
 
 
+def summarize_factor_layout(factors, alpha_keys):
+    """Print a compact, heuristic view of layer and projection-name coverage."""
+    families = defaultdict(lambda: {"layers": set(), "targets": Counter(), "count": 0})
+    namespaces = Counter()
+    unparsed_tails = Counter()
+    alpha_matches = 0
+
+    for prefix, pair in factors.items():
+        parts = prefix.split(".")
+        namespaces[parts[0] if parts else "(empty)"] += 1
+        if prefix in alpha_keys:
+            alpha_matches += 1
+
+        layer_pos = None
+        for index in range(len(parts) - 1):
+            marker = parts[index].lower()
+            if re.fullmatch(r"(?:[a-z0-9_]*)(?:blocks|layers|layer|stages)", marker) and parts[index + 1].isdigit():
+                layer_pos = index + 1
+
+        if layer_pos is None:
+            unparsed_tails[".".join(parts[-3:])] += 1
+            continue
+
+        family = parts[layer_pos - 1]
+        layer_id = int(parts[layer_pos])
+        target = ".".join(parts[layer_pos + 1:]) or "(no target suffix)"
+        group = families[family]
+        group["layers"].add(layer_id)
+        group["targets"][target] += 1
+        group["count"] += 1
+
+    print("\\nName/layout coverage (heuristic; based only on tensor-key text):")
+    print(f"  Pairs with matching per-prefix alpha tensor: {alpha_matches}/{len(factors)}")
+    print("  Top-level namespaces:")
+    for name, count in namespaces.most_common(12):
+        print(f"    {name}: {count} pairs")
+
+    if families:
+        print("  Layer families and target coverage:")
+        for family, info in sorted(families.items()):
+            layer_ids = sorted(info["layers"])
+            if len(layer_ids) <= 16:
+                layer_text = ", ".join(map(str, layer_ids))
+            else:
+                layer_text = (
+                    f"{layer_ids[0]}..{layer_ids[-1]} "
+                    f"({len(layer_ids)} distinct indices)"
+                )
+            print(
+                f"    {family}: {info['count']} pairs across "
+                f"{len(layer_ids)} layer indices [{layer_text}]"
+            )
+            for target, count in info["targets"].most_common(24):
+                print(f"      {target}: {count}")
+            remaining = len(info["targets"]) - 24
+            if remaining > 0:
+                print(f"      ... {remaining} additional target names")
+    else:
+        print("  No conventional <layer-family>.<numeric-index> pattern detected.")
+
+    if unparsed_tails:
+        print("  Prefixes without a recognized layer index (last 3 components):")
+        for tail, count in unparsed_tails.most_common(20):
+            print(f"    {tail}: {count}")
+        remaining = len(unparsed_tails) - 20
+        if remaining > 0:
+            print(f"    ... {remaining} additional prefix patterns")
+
+
 def inspect_file(path: Path, show_details: bool = False, verbose: bool = False) -> bool:
     print("\n" + "=" * 78)
     print(f"CHECKPOINT: {path}")
@@ -194,6 +263,8 @@ def inspect_file(path: Path, show_details: bool = False, verbose: bool = False) 
         print(f"  H3 dimension matches:     {dimension_matches}")
         print(f"  Rank distribution:        {dict(sorted(ranks.items())) or '(none)'}")
         print(f"  Unclassified tensors:     {len(unrecognized)}")
+
+        summarize_factor_layout(factors, alpha_keys)
 
         if show_details and unrecognized:
             print("\nUnclassified tensor keys:")
