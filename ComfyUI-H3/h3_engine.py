@@ -256,7 +256,7 @@ def frame_grid(latent_h: int, latent_w: int):
     return coordinates, w_axis
 
 
-def video_time_grid(latent_t: int, origin: float, fps: float = DEFAULT_FPS, frame_offset: int = 0) -> torch.Tensor:
+def video_time_grid(latent_t: int, origin: float, fps: float = DEFAULT_FPS, frame_offset: int = 0, time_offset: float = 0.0) -> torch.Tensor:
     if not math.isfinite(float(fps)) or fps <= 0:
         raise ValueError(f"fps must be a positive finite number, got {fps}")
     temporal_scale = DEFAULT_FPS / float(fps)
@@ -267,16 +267,16 @@ def video_time_grid(latent_t: int, origin: float, fps: float = DEFAULT_FPS, fram
         ],
         dtype=torch.float64,
     )
-    return origin + torch.cat(
+    return origin + float(time_offset) + torch.cat(
         (torch.zeros(1, dtype=torch.float64), spans[:-1].cumsum(0))
     )
 
 
-def video_grid(latent_t: int, frame_coordinates: torch.Tensor, origin: float, fps: float = DEFAULT_FPS, frame_offset: int = 0):
+def video_grid(latent_t: int, frame_coordinates: torch.Tensor, origin: float, fps: float = DEFAULT_FPS, frame_offset: int = 0, time_offset: float = 0.0):
     result = torch.empty(
         latent_t, frame_coordinates.shape[0], 3, dtype=torch.float64
     )
-    result[:, :, 0] = video_time_grid(latent_t, origin, fps, frame_offset=frame_offset)[:, None]
+    result[:, :, 0] = video_time_grid(latent_t, origin, fps, frame_offset=frame_offset, time_offset=time_offset)[:, None]
     result[:, :, 1:] = frame_coordinates[None]
     return result.reshape(-1, 3)
 
@@ -306,6 +306,8 @@ def build_packed_layout(
     audio_context_t: int = 0,
     video_frame_offset: int = 0,
     audio_frame_offset: int = 0,
+    video_time_offset: float = 0.0,
+    audio_time_offset: int = 0,
 ) -> dict:
     if not math.isfinite(float(fps)) or fps <= 0:
         raise ValueError(f"fps must be a positive finite number, got {fps}")
@@ -352,13 +354,13 @@ def build_packed_layout(
         start, end = row, row + count
         video_context_segments.append((start, end))
         segments.append((start, end, "cond_video"))
-        positions.append(video_grid(video_context_t, frame_coordinates, origin, fps, frame_offset=video_frame_offset))
+        positions.append(video_grid(video_context_t, frame_coordinates, origin, fps, frame_offset=video_frame_offset, time_offset=video_time_offset))
         row = end
     if audio_context_t:
         start, end = row, row + audio_context_t * 2
         audio_context_segments.append((start, end))
         segments.append((start, end, "cond_audio"))
-        positions.append(audio_grid(audio_context_t, origin + audio_frame_offset, float(width_axis[0]), float(width_axis[-1])))
+        positions.append(audio_grid(audio_context_t, origin + audio_time_offset, float(width_axis[0]), float(width_axis[-1])))
         row = end
 
     audio_start = row
@@ -367,7 +369,7 @@ def build_packed_layout(
     positions.append(
         audio_grid(
             audio_t,
-            origin + audio_frame_offset + audio_context_t,
+            origin + audio_time_offset + audio_context_t,
             float(width_axis[0]),
             float(width_axis[-1]),
         )
@@ -378,7 +380,7 @@ def build_packed_layout(
     video_count = latent_t * frame_rows
     video_end = video_start + video_count
     segments.append((video_start, video_end, "video"))
-    positions.append(video_grid(latent_t, frame_coordinates, origin, fps, frame_offset=video_frame_offset + video_context_t))
+    positions.append(video_grid(latent_t, frame_coordinates, origin, fps, frame_offset=video_frame_offset + video_context_t, time_offset=video_time_offset + sum(FRAME_RESCALE * FRAME_PER_TOKEN[(video_frame_offset + i) % len(FRAME_PER_TOKEN)] * (DEFAULT_FPS / float(fps)) for i in range(video_context_t))))
     row = video_end
 
     position_ids = torch.cat(positions, dim=0)
@@ -535,12 +537,14 @@ class H3InferenceEngine:
         audio_context: torch.Tensor | None = None,
         video_frame_offset: int = 0,
         audio_frame_offset: int = 0,
+        video_time_offset: float = 0.0,
     ):
         self.gguf = gguf
         self.video_context = video_context
         self.audio_context = audio_context
         self.video_frame_offset = int(video_frame_offset)
         self.audio_frame_offset = int(audio_frame_offset)
+        self.video_time_offset = float(video_time_offset)
         if (video_context is None) != (audio_context is None):
             raise ValueError("Extension requires both video and audio context latents.")
         if video_context is not None:
@@ -594,6 +598,8 @@ class H3InferenceEngine:
             audio_context_t=0 if audio_context is None else int(audio_context.shape[3]),
             video_frame_offset=self.video_frame_offset,
             audio_frame_offset=self.audio_frame_offset,
+            video_time_offset=float(getattr(self, "video_time_offset", 0.0)),
+            audio_time_offset=self.audio_frame_offset,
         )
 
         self.position_ids = self.layout["position_ids"]
