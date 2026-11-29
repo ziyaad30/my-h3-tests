@@ -62,12 +62,13 @@ def print_stats(name: str, tensor: torch.Tensor) -> None:
     )
 
 
-def report_cuda_memory(label: str) -> None:
-    if not torch.cuda.is_available() or not log.isEnabledFor(logging.DEBUG):
+def report_cuda_memory(label: str, level: int = logging.DEBUG) -> None:
+    if not torch.cuda.is_available() or not log.isEnabledFor(level):
         return
     torch.cuda.synchronize()
     mib = 1024.0 * 1024.0
-    log.debug(
+    log.log(
+        level,
         "%s | CUDA allocated=%.2f MiB reserved=%.2f MiB "
         "peak_alloc=%.2f MiB peak_reserved=%.2f MiB",
         label,
@@ -103,13 +104,13 @@ def trim_process_working_set() -> None:
         )
 
 
-def report_system_memory(label: str) -> None:
+def report_system_memory(label: str, level: int = logging.DEBUG) -> None:
     """Report Windows physical RAM and this process's resident working set."""
-    if not log.isEnabledFor(logging.DEBUG):
+    if not log.isEnabledFor(level):
         return
-    log.debug("SYSTEM RAM: %s", label)
+    log.log(level, "SYSTEM RAM: %s", label)
     if __import__("os").name != "nt":
-        log.debug("Windows RAM counters unavailable on this platform.")
+        log.log(level, "Windows RAM counters unavailable on this platform.")
         return
 
     class MEMORYSTATUSEX(ctypes.Structure):
@@ -146,7 +147,8 @@ def report_system_memory(label: str) -> None:
         log.debug("GlobalMemoryStatusEx failed.")
         return
 
-    log.debug(
+    log.log(
+        level,
         "Physical RAM: %.0f MiB available / %.0f MiB total (%d%% in use)",
         status.ullAvailPhys / mib,
         status.ullTotalPhys / mib,
@@ -179,12 +181,14 @@ def report_system_memory(label: str) -> None:
         process, ctypes.byref(counters), counters.cb
     )
     if ok:
-        log.debug(
+        log.log(
+            level,
             "Process working set: %.0f MiB (peak %.0f MiB)",
             counters.WorkingSetSize / mib,
             counters.PeakWorkingSetSize / mib,
         )
-        log.debug(
+        log.log(
+            level,
             "Process pagefile usage: %.0f MiB (peak %.0f MiB)",
             counters.PagefileUsage / mib,
             counters.PeakPagefileUsage / mib,
@@ -901,8 +905,10 @@ class H3InferenceEngine:
                     f"step {step_index}/{total_steps} | "
                     f"after transformer block {completed_in_step}/{NUM_BLOCKS}"
                 )
-                report_system_memory(memory_label)
-                report_cuda_memory(f"CUDA MEMORY: {memory_label}")
+                report_system_memory(memory_label, level=logging.INFO)
+                report_cuda_memory(
+                    f"CUDA MEMORY: {memory_label}", level=logging.INFO
+                )
 
         transformer_elapsed = time.perf_counter() - start_time
         if self.print_block_progress:
