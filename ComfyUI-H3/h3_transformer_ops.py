@@ -44,7 +44,7 @@ from .h3_adaln import (
     TEXT,
     AUDIO,
 )
-from .h3_stream_linear import GGUF, TiledGGUFLinear
+from .h3_stream_linear import CUDA_MIN_ROW_TILE, GGUF, TiledGGUFLinear
 
 # ============================================================
 # CONFIGURATION
@@ -525,7 +525,7 @@ class H3TransformerBlock(torch.nn.Module):
         for projection in (self.qkv_proj, self.out_proj, self.fc1, self.fc2):
             projection.device = self.device
             projection.row_tile = (
-                max(projection.requested_row_tile, 128)
+                max(projection.requested_row_tile, CUDA_MIN_ROW_TILE)
                 if self.device.type == "cuda"
                 else projection.requested_row_tile
             )
