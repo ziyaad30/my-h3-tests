@@ -42,14 +42,15 @@ class Ref2VAModelHandle:
         self.execution_lock = threading.RLock()
 
         log.info("Opening Ref2VA GGUF for inspection: %s", self.path)
+        # Keep a reference before __init__ parses the file, so a malformed
+        # GGUF can still have its partially opened mmap closed on failure.
+        reader = GGUF.__new__(GGUF)
+        self.gguf = reader
         try:
-            self.gguf = GGUF(self.path)
+            reader.__init__(self.path)
         except Exception:
-            # GGUF currently opens its mmap before parsing. If parsing fails,
-            # close any resources left on the partially constructed reader.
-            reader = getattr(self, "gguf", None)
-            if reader is not None:
-                reader.close()
+            reader.close()
+            self.gguf = None
             raise
 
     def close(self):
