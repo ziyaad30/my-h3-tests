@@ -89,7 +89,7 @@ _TRITON_Q3K_ATTEMPT_LOGGED = False
 # Measured on the GTX 1650:
 # The 512-row experiment reduced GEMM count but substantially increased
 # measured block time on the GTX 1650. Restore the prior 128-row baseline.
-CUDA_MIN_ROW_TILE = 128
+CUDA_MIN_ROW_TILE = 256
 
 # Four threads was the fastest measured setting on the
 # user's 8-logical-processor CPU.
