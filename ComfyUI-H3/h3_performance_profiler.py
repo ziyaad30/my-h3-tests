@@ -225,13 +225,10 @@ class H3PerformanceProfiler:
                         range_events.setdefault(event.name, []).append(event)
 
                 def event_cuda_time_us(event):
-                    # FunctionEvent.cuda_time_total is the value displayed in
-                    # the profiler's CUDA columns (including on Torch 2.9).
-                    # Keep device_time_total as a fallback for builds that
-                    # expose only the newer generic accelerator property.
-                    value = getattr(event, "cuda_time_total", None)
-                    if value is None:
-                        value = getattr(event, "device_time_total", 0.0)
+                    # PyTorch 2.9 uses device_time_total for accelerator
+                    # time. Avoid touching the deprecated cuda_time_total
+                    # property, which emits a FutureWarning.
+                    value = getattr(event, "device_time_total", 0.0)
                     return float(value or 0.0)
 
                 stage_lines = []
