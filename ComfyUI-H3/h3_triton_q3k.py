@@ -6,6 +6,7 @@ remains in PyTorch, preserving the existing projection arithmetic.
 """
 from __future__ import annotations
 
+import numpy as np
 import torch
 
 try:
@@ -85,7 +86,7 @@ def decode_q3k_triton(raw, row_count, input_width, device):
 
     block_count = row_count * (input_width // 256)
     packed = torch.from_numpy(
-        __import__("numpy").frombuffer(raw, dtype=__import__("numpy").uint8).copy()
+        np.frombuffer(raw, dtype=np.uint8).copy()
     ).to(device=device)
     expected = block_count * 110
     if packed.numel() != expected:
