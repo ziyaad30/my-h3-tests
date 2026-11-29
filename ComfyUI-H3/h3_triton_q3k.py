@@ -85,9 +85,14 @@ def decode_q3k_triton(raw, row_count, input_width, device):
         raise ValueError(f"Q3_K input width must be divisible by 256: {input_width}")
 
     block_count = row_count * (input_width // 256)
-    packed = torch.from_numpy(
+    # Pageable host memory makes each small H2D transfer block the CPU
+    # until CUDA has consumed it. Pin this tile and enqueue the transfer
+    # asynchronously; the decode kernel is launched on the same current
+    # stream, so stream ordering guarantees the bytes are ready before use.
+    packed_cpu = torch.from_numpy(
         np.frombuffer(raw, dtype=np.uint8).copy()
-    ).to(device=device)
+    ).pin_memory()
+    packed = packed_cpu.to(device=device, non_blocking=True)
     expected = block_count * 110
     if packed.numel() != expected:
         raise ValueError(f"Q3_K tile byte count mismatch: {packed.numel()} != {expected}")
@@ -98,4 +103,9 @@ def decode_q3k_triton(raw, row_count, input_width, device):
         dtype=torch.float32,
     )
     _q3k_decode_kernel[(block_count,)](packed, output, block_count, num_warps=4)
+
+    # Keep the pinned source alive with the decoded tile until its consumer
+    # releases the output. This avoids recycling host storage before the
+    # asynchronous H2D copy has completed.
+    output._h3_pinned_source = packed_cpu
     return output.reshape(row_count, input_width)
