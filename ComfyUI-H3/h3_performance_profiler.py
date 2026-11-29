@@ -91,8 +91,6 @@ class H3PerformanceProfiler:
             if handle.closed or handle.gguf is None:
                 raise RuntimeError("The H3 checkpoint was closed before profiling began.")
 
-            from .h3_engine import build_packed_layout
-
             layout = build_packed_layout(
                 text_length=int(text_tokens),
                 latent_t=int(latent_t),
@@ -158,27 +156,84 @@ class H3PerformanceProfiler:
                 gc.collect()
                 torch.cuda.reset_peak_memory_stats(device)
 
-                activities = [
-                    torch.profiler.ProfilerActivity.CPU,
-                    torch.profiler.ProfilerActivity.CUDA,
-                ]
-                start_time = time.perf_counter()
-                with torch.profiler.profile(
-                    activities=activities,
-                    record_shapes=False,
-                    profile_memory=False,
-                    with_stack=False,
-                ) as profiler:
-                    _ = block(
-                        hidden_states,
-                        modulation_table,
-                        adaln_indices,
-                        position_ids,
-                        inv_freq,
+                from . import h3_transformer_ops as ops_module
+
+                # Label the four streamed checkpoint projections and the
+                # active attention implementation so their inclusive CPU/CUDA
+                # times can be separated in the profiler output.
+                projection_labels = (
+                    ("H3/QKV projection", block.qkv_proj),
+                    ("H3/Attention output projection", block.out_proj),
+                    ("H3/MLP FC1 projection", block.fc1),
+                    ("H3/MLP FC2 projection", block.fc2),
+                )
+                original_forwards = []
+
+                def make_profiled_forward(original_forward, label):
+                    def profiled_forward(*args, **kwargs):
+                        with torch.profiler.record_function(label):
+                            return original_forward(*args, **kwargs)
+                    return profiled_forward
+
+                for label, projection in projection_labels:
+                    original = projection.forward
+                    original_forwards.append((projection, original))
+                    projection.forward = make_profiled_forward(original, label)
+
+                original_attention = ops_module.streamed_attention
+
+                def profiled_attention(*args, **kwargs):
+                    with torch.profiler.record_function("H3/Attention"):
+                        return original_attention(*args, **kwargs)
+
+                ops_module.streamed_attention = profiled_attention
+                try:
+                    activities = [
+                        torch.profiler.ProfilerActivity.CPU,
+                        torch.profiler.ProfilerActivity.CUDA,
+                    ]
+                    start_time = time.perf_counter()
+                    with torch.profiler.profile(
+                        activities=activities,
+                        record_shapes=False,
+                        profile_memory=False,
+                        with_stack=False,
+                    ) as profiler:
+                        _ = block(
+                            hidden_states,
+                            modulation_table,
+                            adaln_indices,
+                            position_ids,
+                            inv_freq,
+                        )
+                        del _
+                        torch.cuda.synchronize(device)
+                    elapsed = time.perf_counter() - start_time
+                finally:
+                    ops_module.streamed_attention = original_attention
+                    for projection, original in original_forwards:
+                        projection.forward = original
+
+                events = {event.key: event for event in profiler.key_averages()}
+                stage_lines = []
+                for label, _projection in projection_labels:
+                    event = events.get(label)
+                    if event is None:
+                        stage_lines.append(f"{label}: no profiler event recorded")
+                        continue
+                    cuda_us = getattr(event, "cuda_time_total", 0.0)
+                    stage_lines.append(
+                        f"{label}: CPU total={event.cpu_time_total / 1000.0:.2f} ms; "
+                        f"CUDA total={cuda_us / 1000.0:.2f} ms"
                     )
-                    del _
-                    torch.cuda.synchronize(device)
-                elapsed = time.perf_counter() - start_time
+                attention_event = events.get("H3/Attention")
+                if attention_event is not None:
+                    cuda_us = getattr(attention_event, "cuda_time_total", 0.0)
+                    stage_lines.append(
+                        f"H3/Attention: CPU total={attention_event.cpu_time_total / 1000.0:.2f} ms; "
+                        f"CUDA total={cuda_us / 1000.0:.2f} ms"
+                    )
+                stage_table = "\\n".join(stage_lines)
 
                 cpu_table = profiler.key_averages().table(
                     sort_by="self_cpu_time_total",
@@ -219,8 +274,10 @@ class H3PerformanceProfiler:
             "Notes: one actual checkpoint-backed H3 transformer block was run; "
             "the activation values were synthetic, while FL2VA token layout, "
             "checkpoint AdaLN projection, RoPE frequencies, quantized weights, "
-            "and the active attention dispatch were real. The measured time is "
-            "profiler-instrumented and is not a full-sampler speed estimate. "
+            "and the active attention dispatch were real. Stage timings include CPU-side "
+            "projection/decode work and CUDA work inside each labelled range. "
+            "The measured time is profiler-instrumented and is not a full-sampler "
+            "speed estimate. "
             "No video was generated."
         )
         log.info("%s", report)
