@@ -87,6 +87,8 @@ class H3LoRABlock:
         for index, target in enumerate(("attn.to_q", "attn.to_k", "attn.to_v")):
             start = index * ATTENTION
             end = start + ATTENTION
+            if target not in self.pairs:
+                continue
             delta = self._delta(x, target)
             if self.print_diagnostics:
                 self._print_delta(target, delta)
@@ -103,6 +105,8 @@ class H3LoRABlock:
         }.get(name)
         if target is None:
             raise KeyError(f"Unknown H3 LoRA projection: {name}")
+        if target not in self.pairs:
+            return output
         delta = self._delta(x, target)
         if self.print_diagnostics:
             self._print_delta(target, delta)
@@ -180,40 +184,83 @@ class H3TurboLoRA:
                         f"Invalid Turbo LoRA metadata alpha: {raw_alpha!r}"
                     ) from exc
                 if not math.isfinite(self.metadata_alpha) or self.metadata_alpha <= 0:
-                    raise ValueError(f"Invalid Turbo LoRA metadata alpha: {self.metadata_alpha!r}")
+                    raise ValueError(
+                        f"Invalid Turbo LoRA metadata alpha: {self.metadata_alpha!r}"
+                    )
 
             actual = set(checkpoint.keys())
             expected_keys = set(expected)
-            pair_prefixes = sorted({name.rsplit(".lora_", 1)[0] for name in expected_keys})
-            alpha_keys = {prefix + ".alpha" for prefix in pair_prefixes}
+            alpha_keys = {
+                name.rsplit(".lora_", 1)[0] + ".alpha"
+                for name in expected_keys
+            }
             allowed_keys = expected_keys | (actual & alpha_keys)
-            missing = sorted(expected_keys - actual)
             unexpected = sorted(actual - allowed_keys)
-            missing_alpha = [prefix for prefix in pair_prefixes
-                             if prefix + ".alpha" not in actual and self.metadata_alpha is None]
+            if unexpected:
+                raise ValueError(
+                    "Unsupported Turbo LoRA tensor keys: "
+                    f"{unexpected[:12]}"
+                )
+
+            present = actual & expected_keys
+            if not present:
+                raise ValueError(
+                    "No supported transformer_blocks/token_refiner LoRA factors "
+                    "were found in this checkpoint."
+                )
+
+            bases = {}
+            for name in present:
+                base, factor = name.rsplit(".lora_", 1)
+                factor = factor.split(".", 1)[0]
+                bases.setdefault(base, set()).add(factor)
+
+            incomplete = sorted(
+                base for base, factors in bases.items()
+                if factors != {"A", "B"}
+            )
+            if incomplete:
+                raise ValueError(
+                    "Turbo LoRA contains unpaired A/B factors: "
+                    f"{incomplete[:8]}"
+                )
+
+            for name in present:
+                actual_shape = tuple(checkpoint.get_slice(name).get_shape())
+                if actual_shape != expected[name]:
+                    raise ValueError(
+                        f"Turbo LoRA shape mismatch: {name}={actual_shape}, "
+                        f"expected={expected[name]}"
+                    )
+
+            pair_bases = sorted(bases)
+            missing_alpha = [
+                base for base in pair_bases
+                if base + ".alpha" not in actual and self.metadata_alpha is None
+            ]
             if missing_alpha:
                 raise ValueError(
                     "Turbo LoRA has no per-layer or metadata alpha for "
-                    f"{len(missing_alpha)} pairs; first missing: {missing_alpha[:5]}"
-                )
-            if missing or unexpected:
-                raise ValueError(
-                    "Turbo LoRA tensor inventory mismatch: "
-                    f"expected {len(expected_keys)} factor tensors, found {len(actual)}; "
-                    f"missing={missing[:5]}, unexpected={unexpected[:5]}"
+                    f"{len(missing_alpha)} present pairs; "
+                    f"first missing: {missing_alpha[:5]}"
                 )
 
-            for name, shape in expected.items():
-                actual_shape = tuple(checkpoint.get_slice(name).get_shape())
-                if actual_shape != shape:
-                    raise ValueError(
-                        f"Turbo LoRA shape mismatch: {name}={actual_shape}, "
-                        f"expected={shape}"
-                    )
+            block_pairs = sum(
+                1 for base in pair_bases
+                if base.startswith("transformer_blocks.")
+            )
+            refiner_pairs = len(pair_bases) - block_pairs
+            if block_pairs == 0:
+                raise ValueError(
+                    "Turbo LoRA contains no transformer_blocks adapters; "
+                    "the Ref2VA transformer cannot use this checkpoint."
+                )
 
         print(
             f"Turbo-compatible LoRA validated: {self.path.name} | "
-            f"312 target pairs | rank={self.rank} | "
+            f"{len(pair_bases)} target pairs | "
+            f"{block_pairs} transformer + {refiner_pairs} token-refiner | "
+            f"rank={self.rank} | "
             f"alpha source={'per-layer tensors' if any(k.endswith('.alpha') for k in actual) else 'file metadata'} | "
             f"strength={self.strength:g}",
             flush=True,
@@ -226,10 +273,17 @@ class H3TurboLoRA:
         scales = {}
         with safe_open(str(self.path), framework="pt", device="cpu") as checkpoint:
             metadata_alpha = (checkpoint.metadata() or {}).get("alpha")
+            available = set(checkpoint.keys())
             for target, (input_width, output_width) in TARGETS.items():
                 base = f"{prefix}.{target}"
                 a_name = f"{base}.lora_A.default.weight"
                 b_name = f"{base}.lora_B.default.weight"
+                if a_name not in available and b_name not in available:
+                    continue
+                if a_name not in available or b_name not in available:
+                    raise RuntimeError(
+                        f"Incomplete validated LoRA pair for {base}"
+                    )
 
                 a = checkpoint.get_tensor(a_name).to(
                     device=device, dtype=torch.float32
@@ -243,14 +297,14 @@ class H3TurboLoRA:
                 if tuple(b.shape) != (output_width, RANK):
                     raise RuntimeError(f"Validated LoRA B changed shape: {b_name}")
 
-                # Official H3 Turbo conversion swaps the source value/gate
-                # halves into the fused H3 gate/value FC1 output order.
+                # H3's fused FC1 concatenates gate before value. Convert the
+                # split source adapter halves to that fused projection order.
                 if target == "ff.net.0.proj":
                     value, gate = b.chunk(2, dim=0)
                     b = torch.cat((gate, value), dim=0).contiguous()
 
                 alpha_key = base + ".alpha"
-                if alpha_key in checkpoint.keys():
+                if alpha_key in available:
                     alpha = float(checkpoint.get_tensor(alpha_key).float().item())
                 elif metadata_alpha is not None:
                     alpha = float(metadata_alpha)
@@ -265,8 +319,11 @@ class H3TurboLoRA:
                 pairs[target] = (a.contiguous(), b.contiguous())
                 scales[target] = alpha / RANK * self.strength
 
+        if not pairs:
+            raise ValueError(
+                f"No Turbo LoRA adapters are present for {scope} block {index}."
+            )
         return H3LoRABlock(pairs, scales, device)
-
 
 
 class H3LoRALoader:
