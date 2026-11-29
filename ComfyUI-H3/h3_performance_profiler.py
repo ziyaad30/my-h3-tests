@@ -214,36 +214,48 @@ class H3PerformanceProfiler:
                     for projection, original in original_forwards:
                         projection.forward = original
 
-                events = {event.key: event for event in profiler.key_averages()}
+                # Read the actual record_function events rather than relying on
+                # key_averages aggregation. This keeps the labelled range
+                # timings aligned with the individual profiler records.
+                range_events = {}
+                for event in profiler.events():
+                    if event.name in {
+                        label for label, _projection in projection_labels
+                    } | {"H3/Attention"}:
+                        range_events.setdefault(event.name, []).append(event)
 
-                def event_device_time_us(event):
-                    # PyTorch 2.9 exposes the inclusive accelerator time as
-                    # device_time_total. Older releases used cuda_time_total.
-                    # Prefer the generic property, but retain compatibility
-                    # with older profiler event objects.
-                    value = getattr(event, "device_time_total", None)
+                def event_cuda_time_us(event):
+                    # FunctionEvent.cuda_time_total is the value displayed in
+                    # the profiler's CUDA columns (including on Torch 2.9).
+                    # Keep device_time_total as a fallback for builds that
+                    # expose only the newer generic accelerator property.
+                    value = getattr(event, "cuda_time_total", None)
                     if value is None:
-                        value = getattr(event, "cuda_time_total", 0.0)
+                        value = getattr(event, "device_time_total", 0.0)
                     return float(value or 0.0)
 
                 stage_lines = []
                 for label, _projection in projection_labels:
-                    event = events.get(label)
-                    if event is None:
+                    matching = range_events.get(label, [])
+                    if not matching:
                         stage_lines.append(f"{label}: no profiler event recorded")
                         continue
-                    device_us = event_device_time_us(event)
+                    cpu_us = sum(float(event.cpu_time_total or 0.0) for event in matching)
+                    cuda_us = sum(event_cuda_time_us(event) for event in matching)
                     stage_lines.append(
-                        f"{label}: CPU total={event.cpu_time_total / 1000.0:.2f} ms; "
-                        f"CUDA/device total={device_us / 1000.0:.2f} ms"
+                        f"{label}: CPU total={cpu_us / 1000.0:.2f} ms; "
+                        f"CUDA total={cuda_us / 1000.0:.2f} ms"
                     )
-                attention_event = events.get("H3/Attention")
-                if attention_event is not None:
-                    device_us = event_device_time_us(attention_event)
+                matching_attention = range_events.get("H3/Attention", [])
+                if matching_attention:
+                    cpu_us = sum(float(event.cpu_time_total or 0.0) for event in matching_attention)
+                    cuda_us = sum(event_cuda_time_us(event) for event in matching_attention)
                     stage_lines.append(
-                        f"H3/Attention: CPU total={attention_event.cpu_time_total / 1000.0:.2f} ms; "
-                        f"CUDA/device total={device_us / 1000.0:.2f} ms"
+                        f"H3/Attention: CPU total={cpu_us / 1000.0:.2f} ms; "
+                        f"CUDA total={cuda_us / 1000.0:.2f} ms"
                     )
+                else:
+                    stage_lines.append("H3/Attention: no profiler event recorded")
                 stage_table = "\n".join(stage_lines)
 
                 cpu_table = profiler.key_averages().table(
