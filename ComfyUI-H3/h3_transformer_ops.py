@@ -28,6 +28,11 @@ import math
 import os
 import sys
 
+import logging
+
+log = logging.getLogger("MiniMax H3")
+_TRITON_DISPATCH_LOGGED = False
+
 import numpy as np
 import torch
 
@@ -339,6 +344,10 @@ def streamed_attention(
     # Optional fused Triton path. The original PyTorch implementation below
     # remains unchanged and is used whenever the switch is disabled.
     if os.environ.get("H3_TRITON_ATTENTION", "0") == "1":
+        global _TRITON_DISPATCH_LOGGED
+        if not _TRITON_DISPATCH_LOGGED:
+            log.info("Triton attention dispatch reached; executing fused kernel")
+            _TRITON_DISPATCH_LOGGED = True
         from .h3_triton_attention import triton_attention
         return triton_attention(
             q, k, v,
