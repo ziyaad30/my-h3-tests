@@ -33,6 +33,7 @@ Supported GGML types:
 """
 
 import argparse
+from contextlib import nullcontext
 import logging
 import mmap
 import os
@@ -46,6 +47,15 @@ from numba import config, njit, prange, set_num_threads
 
 
 log = logging.getLogger("MiniMax H3")
+
+# Enabled only while the single-block diagnostic profiler is measuring.
+H3_STREAM_PROFILE_ENABLED = False
+
+
+def _stream_profile_range(name):
+    if H3_STREAM_PROFILE_ENABLED:
+        return torch.profiler.record_function(name)
+    return nullcontext()
 
 
 # ============================================================
@@ -1107,11 +1117,12 @@ class TiledGGUFLinear(torch.nn.Module):
                 vram_weight_bytes = 0
     
                 try:
-                    raw = self.gguf.read_tensor_rows(
-                        self.name,
-                        row_start,
-                        rows,
-                    )
+                    with _stream_profile_range("H3/Weight mmap read"):
+                        raw = self.gguf.read_tensor_rows(
+                            self.name,
+                            row_start,
+                            rows,
+                        )
                     # raw is a memoryview into the mmap, not a copied host buffer.
                     raw_bytes = 0
     
@@ -1227,13 +1238,14 @@ class TiledGGUFLinear(torch.nn.Module):
                                 dtype=torch.float32,
                             )
     
-                    output[
-                        :,
-                        row_start:row_start + rows,
-                    ] = torch.matmul(
-                        activation,
-                        weight.T,
-                    )
+                    with _stream_profile_range("H3/Projection GEMM"):
+                        output[
+                            :,
+                            row_start:row_start + rows,
+                        ] = torch.matmul(
+                            activation,
+                            weight.T,
+                        )
                 finally:
                     # Release the current decoded tile before reading the next one.
                     if weight is not None:
