@@ -1068,143 +1068,168 @@ class TiledGGUFLinear(torch.nn.Module):
             device=self.device,
         )
 
-        for row_start in range(
-            0,
-            self.output_rows,
-            self.row_tile,
-        ):
-
-            rows = min(
-                self.row_tile,
-                self.output_rows - row_start,
-            )
-
-            raw = None
-            weight_np = None
-            weight = None
-            raw_bytes = 0
-            host_weight_bytes = 0
-            vram_weight_bytes = 0
-
+            # Retain pinned host tiles until all queued H2D copies have completed.
+            # Releasing each source immediately after its tile can force the pinned
+            # allocator to synchronize once per tile.
+            pinned_sources = []
+    
             try:
-                raw = self.gguf.read_tensor_rows(
-                    self.name,
-                    row_start,
-                    rows,
+                rows = min(
+                    self.row_tile,
+                    self.output_rows - row_start,
                 )
-                # raw is a memoryview into the mmap, not a copied host buffer.
+    
+                raw = None
+                weight_np = None
+                weight = None
                 raw_bytes = 0
-
-                if self.device.type == "cuda" and self.ggml_type in (TYPE_Q2_K, TYPE_Q3_K):
-                    if self.ggml_type == TYPE_Q2_K:
-                        weight = _decode_q2k_torch(
-                            raw, rows, self.input_width, self.device
-                        )
-                    else:
-                        global _TRITON_Q3K_PARITY_CHECKED, _TRITON_Q3K_DISABLED, _TRITON_Q3K_ATTEMPT_LOGGED
-                        use_triton_q3k = (
-                            os.environ.get("H3_TRITON_Q3K_DECODE", "0") == "1"
-                            and not _TRITON_Q3K_DISABLED
-                        )
-                        if use_triton_q3k:
-                            try:
-                                if not _TRITON_Q3K_ATTEMPT_LOGGED:
-                                    log.info(
-                                        "Attempting experimental Triton Q3_K decoder; "
-                                        "the first tile will be checked against PyTorch."
-                                    )
-                                    _TRITON_Q3K_ATTEMPT_LOGGED = True
+                host_weight_bytes = 0
+                vram_weight_bytes = 0
+    
+                try:
+                    raw = self.gguf.read_tensor_rows(
+                        self.name,
+                        row_start,
+                        rows,
+                    )
+                    # raw is a memoryview into the mmap, not a copied host buffer.
+                    raw_bytes = 0
+    
+                    if self.device.type == "cuda" and self.ggml_type in (TYPE_Q2_K, TYPE_Q3_K):
+                        if self.ggml_type == TYPE_Q2_K:
+                            weight = _decode_q2k_torch(
+                                raw, rows, self.input_width, self.device
+                            )
+                        else:
+                            global _TRITON_Q3K_PARITY_CHECKED, _TRITON_Q3K_DISABLED, _TRITON_Q3K_ATTEMPT_LOGGED
+                            use_triton_q3k = (
+                                os.environ.get("H3_TRITON_Q3K_DECODE", "0") == "1"
+                                and not _TRITON_Q3K_DISABLED
+                            )
+                            if use_triton_q3k:
                                 try:
-                                    from .h3_triton_q3k import decode_q3k_triton
-                                except ImportError:
-                                    from h3_triton_q3k import decode_q3k_triton
-                                weight = decode_q3k_triton(
-                                    raw, rows, self.input_width, self.device
-                                )
-                                if not _TRITON_Q3K_PARITY_CHECKED:
-                                    reference = _decode_q3k_torch(
+                                    if not _TRITON_Q3K_ATTEMPT_LOGGED:
+                                        log.info(
+                                            "Attempting experimental Triton Q3_K decoder; "
+                                            "the first tile will be checked against PyTorch."
+                                        )
+                                        _TRITON_Q3K_ATTEMPT_LOGGED = True
+                                    try:
+                                        from .h3_triton_q3k import decode_q3k_triton
+                                    except ImportError:
+                                        from h3_triton_q3k import decode_q3k_triton
+                                    weight = decode_q3k_triton(
                                         raw, rows, self.input_width, self.device
                                     )
-                                    torch.testing.assert_close(
-                                        weight, reference, rtol=0, atol=0
+                                    if not _TRITON_Q3K_PARITY_CHECKED:
+                                        reference = _decode_q3k_torch(
+                                            raw, rows, self.input_width, self.device
+                                        )
+                                        torch.testing.assert_close(
+                                            weight, reference, rtol=0, atol=0
+                                        )
+                                        del reference
+                                        _TRITON_Q3K_PARITY_CHECKED = True
+                                        log.info(
+                                            "Triton Q3_K decoder parity check PASSED; "
+                                            "using the Triton decoder."
+                                        )
+                                except Exception as exc:
+                                    _TRITON_Q3K_DISABLED = True
+                                    log.warning(
+                                        "Triton Q3_K decoder failed or did not match "
+                                        "the PyTorch reference; disabling it and "
+                                        "falling back to PyTorch. Cause: %s",
+                                        exc,
+                                        exc_info=True,
                                     )
-                                    del reference
-                                    _TRITON_Q3K_PARITY_CHECKED = True
-                                    log.info(
-                                        "Triton Q3_K decoder parity check PASSED; "
-                                        "using the Triton decoder."
+                                    weight = _decode_q3k_torch(
+                                        raw, rows, self.input_width, self.device
                                     )
-                            except Exception as exc:
-                                _TRITON_Q3K_DISABLED = True
-                                log.warning(
-                                    "Triton Q3_K decoder failed or did not match "
-                                    "the PyTorch reference; disabling it and "
-                                    "falling back to PyTorch. Cause: %s",
-                                    exc,
-                                    exc_info=True,
-                                )
+                            else:
                                 weight = _decode_q3k_torch(
                                     raw, rows, self.input_width, self.device
                                 )
-                        else:
-                            weight = _decode_q3k_torch(
-                                raw, rows, self.input_width, self.device
+                        vram_weight_bytes = weight.numel() * weight.element_size()
+                        self.gguf.memory_stats.add_vram(vram_weight_bytes)
+    
+                        # The transformer block validates its completed output.
+                        # Avoid a host synchronisation for every streamed tile here;
+                        # on CUDA this check would serialize the decoder/matmul loop.
+                        if self.device.type != "cuda" and not torch.isfinite(weight).all().item():
+                            raise FloatingPointError(
+                                f"Non-finite decoded weight tile in {self.name}"
                             )
-                    vram_weight_bytes = weight.numel() * weight.element_size()
-                    self.gguf.memory_stats.add_vram(vram_weight_bytes)
-
-                    # The transformer block validates its completed output.
-                    # Avoid a host synchronisation for every streamed tile here;
-                    # on CUDA this check would serialize the decoder/matmul loop.
-                    if self.device.type != "cuda" and not torch.isfinite(weight).all().item():
-                        raise FloatingPointError(
-                            f"Non-finite decoded weight tile in {self.name}"
+                    else:
+                        weight_np = decode_weight_tile(
+                            raw,
+                            self.ggml_type,
+                            rows,
+                            self.input_width,
                         )
-                else:
-                    weight_np = decode_weight_tile(
-                        raw,
-                        self.ggml_type,
-                        rows,
-                        self.input_width,
+                        host_weight_bytes = int(weight_np.nbytes)
+                        self.gguf.memory_stats.add_host(host_weight_bytes)
+    
+                        if not np.isfinite(weight_np).all():
+                            raise FloatingPointError(
+                                f"Non-finite weight values in {self.name}"
+                            )
+    
+                        if self.device.type == "cuda":
+                            # Use pinned staging memory for asynchronous H2D copies.
+                            # Keep each source alive until the projection's queued
+                            # transfers have completed (see the outer finally).
+                            pinned_source = torch.from_numpy(
+                                np.ascontiguousarray(weight_np)
+                            ).pin_memory()
+                            pinned_bytes = (
+                                pinned_source.numel() * pinned_source.element_size()
+                            )
+                            self.gguf.memory_stats.add_host(pinned_bytes)
+                            pinned_sources.append((pinned_source, pinned_bytes))
+                            weight = pinned_source.to(
+                                device=self.device,
+                                dtype=torch.float32,
+                                non_blocking=True,
+                            )
+                        else:
+                            weight = torch.from_numpy(
+                                np.ascontiguousarray(weight_np)
+                            ).to(
+                                device=self.device,
+                                dtype=torch.float32,
+                            )
+    
+                    output[
+                        :,
+                        row_start:row_start + rows,
+                    ] = torch.matmul(
+                        activation,
+                        weight.T,
                     )
-                    host_weight_bytes = int(weight_np.nbytes)
-                    self.gguf.memory_stats.add_host(host_weight_bytes)
-
-                    if not np.isfinite(weight_np).all():
-                        raise FloatingPointError(
-                            f"Non-finite weight values in {self.name}"
-                        )
-
-                    # CPU-only projections retain CPU decoded tiles. No
-                    # per-tile pinned-memory allocation is used.
-                    weight = torch.from_numpy(
-                        np.ascontiguousarray(weight_np)
-                    ).to(
-                        device=self.device,
-                        dtype=torch.float32,
-                    )
-
-                output[
-                    :,
-                    row_start:row_start + rows,
-                ] = torch.matmul(
-                    activation,
-                    weight.T,
-                )
-            finally:
-                # Release the current decoded tile before reading the next one.
-                if weight is not None:
-                    del weight
-                if vram_weight_bytes:
-                    self.gguf.memory_stats.remove_vram(vram_weight_bytes)
-                if host_weight_bytes:
-                    self.gguf.memory_stats.remove_host(host_weight_bytes)
-                if weight_np is not None:
-                    del weight_np
-                if raw_bytes:
-                    self.gguf.memory_stats.remove_host(raw_bytes)
-                if raw is not None:
-                    del raw
+                finally:
+                    # Release the current decoded tile before reading the next one.
+                    if weight is not None:
+                        del weight
+                    if vram_weight_bytes:
+                        self.gguf.memory_stats.remove_vram(vram_weight_bytes)
+                    if host_weight_bytes:
+                        self.gguf.memory_stats.remove_host(host_weight_bytes)
+                    if weight_np is not None:
+                        del weight_np
+                    if raw_bytes:
+                        self.gguf.memory_stats.remove_host(raw_bytes)
+                    if raw is not None:
+                        del raw
+    
+        finally:
+            if pinned_sources:
+                # One stream wait covers all queued copies and their consumers;
+                # then the pinned host buffers can be safely released together.
+                torch.cuda.current_stream(self.device).synchronize()
+                for _source, pinned_bytes in pinned_sources:
+                    self.gguf.memory_stats.remove_host(pinned_bytes)
+                pinned_sources.clear()
 
         return output
 
