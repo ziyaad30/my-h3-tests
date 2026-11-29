@@ -233,7 +233,7 @@ class H3PerformanceProfiler:
                         f"H3/Attention: CPU total={attention_event.cpu_time_total / 1000.0:.2f} ms; "
                         f"CUDA total={cuda_us / 1000.0:.2f} ms"
                     )
-                stage_table = "\\n".join(stage_lines)
+                stage_table = "\n".join(stage_lines)
 
                 cpu_table = profiler.key_averages().table(
                     sort_by="self_cpu_time_total",
@@ -265,6 +265,9 @@ class H3PerformanceProfiler:
             f"audio latent={int(audio_t)} steps\n"
             f"Profiled block wall time (instrumented): {elapsed:.3f} s\n"
             f"Peak CUDA allocated during measured pass: {peak_mib:.1f} MiB\n\n"
+            "MAJOR H3 STAGES (inclusive profiler ranges)\n"
+            "-------------------------------------------\n"
+            f"{stage_table}\n\n"
             "TOP CPU OPERATORS (PyTorch profiler)\n"
             "------------------------------------\n"
             f"{cpu_table}\n\n"
