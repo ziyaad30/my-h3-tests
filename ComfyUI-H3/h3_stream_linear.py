@@ -1069,11 +1069,16 @@ class TiledGGUFLinear(torch.nn.Module):
         )
 
             # Retain pinned host tiles until all queued H2D copies have completed.
-            # Releasing each source immediately after its tile can force the pinned
-            # allocator to synchronize once per tile.
-            pinned_sources = []
-    
-            try:
+        # Releasing each source immediately after its tile can force the pinned
+        # allocator to synchronize once per tile.
+        pinned_sources = []
+
+        try:
+            for row_start in range(
+                0,
+                self.output_rows,
+                self.row_tile,
+            ):
                 rows = min(
                     self.row_tile,
                     self.output_rows - row_start,
