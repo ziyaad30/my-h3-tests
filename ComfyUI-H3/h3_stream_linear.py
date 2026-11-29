@@ -12,10 +12,10 @@ Memory:
     - GGUF weights remain memory-mapped.
     - Only one output-row tile is decoded at a time.
     - No full transformer matrices or blocks are cached.
-    - No pinned-memory staging buffers.
+    - Pinned host staging is used for asynchronous CUDA transfers.
 
 CUDA projections:
-    - CUDA row tile minimum: 2048.
+    - CUDA row tile minimum: 512.
     - Activations transferred once per projection.
     - Weight tiles transferred once.
     - FP32 weights and FP32 matmul retained.
@@ -79,7 +79,7 @@ _TRITON_Q3K_ATTEMPT_LOGGED = False
 # Measured on the GTX 1650:
 # 2048 was fastest in both streamed linear and transformer
 # block tests. Eight-block propagation also remained stable.
-CUDA_MIN_ROW_TILE = 128
+CUDA_MIN_ROW_TILE = 512
 
 # Four threads was the fastest measured setting on the
 # user's 8-logical-processor CPU.
@@ -396,11 +396,11 @@ class GGUF:
                 )
 
         # ComfyUI manages the maximum simultaneously resident weight tile,
-        # not the complete disk-backed GGUF. The CUDA path enforces 128 rows.
+        # not the complete disk-backed GGUF. The CUDA path enforces CUDA_MIN_ROW_TILE rows.
         for tensor in self.tensors.values():
             if len(tensor.dims) != 2:
                 continue
-            rows = min(128, tensor.output_rows)
+            rows = min(CUDA_MIN_ROW_TILE, tensor.output_rows)
             tile_bytes = rows * tensor.input_width * 4
             self.stream_working_set_bytes = max(
                 self.stream_working_set_bytes, tile_bytes
