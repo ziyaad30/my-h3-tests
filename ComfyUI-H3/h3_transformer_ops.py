@@ -341,9 +341,12 @@ def streamed_attention(
     if tokens == 0:
         raise ValueError("Attention received zero tokens")
 
-    # Optional fused Triton path. The original PyTorch implementation below
-    # remains unchanged and is used whenever the switch is disabled.
-    if os.environ.get("H3_TRITON_ATTENTION", "0") == "1":
+    # Optional fused Triton path. CPU diagnostics always use the PyTorch
+    # streamed-attention implementation, even when the CUDA experiment is enabled.
+    if (
+        os.environ.get("H3_TRITON_ATTENTION", "0") == "1"
+        and q.device.type == "cuda"
+    ):
         global _TRITON_DISPATCH_LOGGED
         if not _TRITON_DISPATCH_LOGGED:
             log.info("Triton attention dispatch reached; executing fused kernel")
