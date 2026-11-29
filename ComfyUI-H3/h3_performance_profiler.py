@@ -11,7 +11,9 @@ import torch
 
 from .h3_adaln import AUDIO, TEXT, VIDEO, StreamingAdaLN
 from .h3_engine import HIDDEN_SIZE, build_packed_layout
-from .h3_transformer_ops import read_checkpoint_vector
+import inspect
+
+from .h3_transformer_ops import CUDA_MIN_ROW_TILE, H3TransformerBlock, read_checkpoint_vector
 
 log = logging.getLogger("MiniMax H3")
 
@@ -140,7 +142,41 @@ class H3PerformanceProfiler:
             block = blocks[int(block_index)]
             previous_lora = block.lora
             block.lora = None
+            runtime_tile_state_before = {
+                "block_device": str(block.device),
+                "block_row_tile": int(block.row_tile),
+                "projections": {
+                    label: {
+                        "row_tile": int(projection.row_tile),
+                        "requested_row_tile": int(projection.requested_row_tile),
+                        "device": str(projection.device),
+                    }
+                    for label, projection in (
+                        ("QKV", block.qkv_proj),
+                        ("Output", block.out_proj),
+                        ("MLP FC1", block.fc1),
+                        ("MLP FC2", block.fc2),
+                    )
+                },
+            }
             block.to(device=device)
+            runtime_tile_state_after_move = {
+                "block_device": str(block.device),
+                "block_row_tile": int(block.row_tile),
+                "projections": {
+                    label: {
+                        "row_tile": int(projection.row_tile),
+                        "requested_row_tile": int(projection.requested_row_tile),
+                        "device": str(projection.device),
+                    }
+                    for label, projection in (
+                        ("QKV", block.qkv_proj),
+                        ("Output", block.out_proj),
+                        ("MLP FC1", block.fc1),
+                        ("MLP FC2", block.fc2),
+                    )
+                },
+            }
             try:
                 # Warm up this exact sequence shape so first-use Triton JIT
                 # compilation is not mixed into the measured profile.
@@ -300,8 +336,12 @@ class H3PerformanceProfiler:
             f"Layout: text={int(text_tokens):,}, video latent="
             f"{int(latent_t)}x{int(latent_h)}x{int(latent_w)}, "
             f"audio latent={int(audio_t)} steps\n"
-            "Profiler diagnostic build: H3-TILE-DIAG-2026-11-29-A\n"
-            f"Profiler source: {__file__}\n"
+            "Profiler diagnostic build: H3-TILE-DIAG-2026-11-29-B\n"
+            f"Profiler source: {__file__}\n"            f"Transformer block class source: {inspect.getsourcefile(H3TransformerBlock)}\\n"
+            f"Imported CUDA_MIN_ROW_TILE: {int(CUDA_MIN_ROW_TILE)}\\n"
+            f"Block tile state before profiler .to(cuda): {runtime_tile_state_before}\\n"
+            f"Block tile state after profiler .to(cuda): {runtime_tile_state_after_move}\\n"
+
             "Active CUDA projection tiles: "
             + ", ".join(
                 f"{name}={values['row_tile']} rows "
