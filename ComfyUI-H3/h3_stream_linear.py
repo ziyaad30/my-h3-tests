@@ -1056,7 +1056,7 @@ class TiledGGUFLinear(torch.nn.Module):
         # modules between devices through several patcher paths; relying only
         # on the parent block's _apply hook can leave a stale CPU row tile.
         effective_row_tile = (
-            max(self.requested_row_tile, CUDA_MIN_ROW_TILE)
+            CUDA_MIN_ROW_TILE
             if self.device.type == "cuda"
             else self.requested_row_tile
         )
