@@ -18,7 +18,7 @@ from .h3_transformer_ops import CUDA_MIN_ROW_TILE, H3TransformerBlock, read_chec
 log = logging.getLogger("MiniMax H3")
 
 # Increment this identifier for every profiler revision pushed for user testing.
-VERSION_TEST_NUMBER = "H3-VERSION-TEST-2026-11-29-003"
+VERSION_TEST_NUMBER = "H3-VERSION-TEST-2026-11-29-004"
 
 
 class H3PerformanceProfiler:
@@ -208,7 +208,7 @@ class H3PerformanceProfiler:
                 # goes first in each pair to reduce order and thermal bias.
                 # 512 is excluded because the prior benchmark showed a clear
                 # regression. Each pass gets its own warm-up.
-                candidate_order = (128, 256, 256, 128, 128, 256)
+                candidate_order = (128, 256, 256, 128, 128, 256, 256, 128, 128, 256)
                 for pass_index, candidate_tile in enumerate(candidate_order, start=1):
                     ops_module.CUDA_MIN_ROW_TILE = candidate_tile
                     stream_module.CUDA_MIN_ROW_TILE = candidate_tile
@@ -373,7 +373,7 @@ class H3PerformanceProfiler:
                     f"{result['peak_mib']:.1f} MiB"
                 )
             summary_lines.append("")
-            summary_lines.append("Median across three measured passes per tile:")
+            summary_lines.append("Median across five measured passes per tile:")
             summary_lines.append(
                 "Row tile | Median wall time | Median GEMM CUDA | Median attention CUDA | "
                 "Median host staging CPU | Median peak VRAM"
@@ -387,13 +387,13 @@ class H3PerformanceProfiler:
                     f"{median_value(results, lambda r: r['stages']['H3/Q3K host staging']['cpu_ms']):.2f} ms | "
                     f"{median_value(results, lambda r: r['peak_mib']):.1f} MiB"
                 )
-            tile_benchmark_table = "\\n".join(summary_lines)
-            stage_table = "\\n\\n".join(
-                f"ROW TILE {tile} (first measured pass)\\n{results[0]['stage_table']}"
+            tile_benchmark_table = "\n".join(summary_lines)
+            stage_table = "\n\n".join(
+                f"ROW TILE {tile} (first measured pass)\n{results[0]['stage_table']}"
                 for tile, results in grouped_results.items()
             )
-            cuda_table = "\\n\\n".join(
-                f"ROW TILE {tile} (first measured pass)\\n{results[0]['cuda_table']}"
+            cuda_table = "\n\n".join(
+                f"ROW TILE {tile} (first measured pass)\n{results[0]['cuda_table']}"
                 for tile, results in grouped_results.items()
             )
             cpu_table = baseline["cpu_table"]
@@ -404,7 +404,7 @@ class H3PerformanceProfiler:
                 "block_device": "cpu (restored after each pass)",
                 "baseline_row_tile": 128,
                 "tested_row_tiles": [128, 256],
-                "measured_passes_per_tile": 3,
+                "measured_passes_per_tile": 5,
             }
         report = (
             "H3 PROJECTION ROW-TILE BENCHMARK\n"
@@ -415,14 +415,14 @@ class H3PerformanceProfiler:
             f"Layout: text={int(text_tokens):,}, video latent="
             f"{int(latent_t)}x{int(latent_h)}x{int(latent_w)}, "
             f"audio latent={int(audio_t)} steps\n"
-            "Profiler diagnostic build: H3-STREAM-DIAG-2026-11-29-F\n"
+            "Profiler diagnostic build: H3-STREAM-DIAG-2026-11-29-G\n"
             f"Version test number: {VERSION_TEST_NUMBER}\n"
             f"Profiler source: {__file__}\n"
             f"Transformer block class source: {inspect.getsourcefile(H3TransformerBlock)}\n"
             f"Imported CUDA_MIN_ROW_TILE: {int(CUDA_MIN_ROW_TILE)}\n"
             f"Original block tile state: {runtime_tile_state_before}\n"
             f"Tile state after benchmark: {runtime_tile_state_after_move}\n"
-            "Tested row tiles: 128, 256 (one warm-up and three measured passes each; alternating order)\n"
+            "Tested row tiles: 128, 256 (one warm-up and five measured passes each; alternating order)\n"
             "ROW-TILE COMPARISON\n"
             "-------------------\n"
             f"{tile_benchmark_table}\n\n"
