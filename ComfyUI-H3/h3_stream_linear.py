@@ -65,6 +65,11 @@ Q2K_BLOCK_BYTES = 84
 Q3K_BLOCK_ELEMENTS = 256
 Q3K_BLOCK_BYTES = 110
 
+# The experimental Triton Q3_K decoder is opt-in. Its first successful tile
+# is checked bit-for-bit against the established PyTorch decoder.
+_TRITON_Q3K_PARITY_CHECKED = False
+_TRITON_Q3K_DISABLED = False
+
 # Measured on the GTX 1650:
 # 2048 was fastest in both streamed linear and transformer
 # block tests. Eight-block propagation also remained stable.
@@ -1090,14 +1095,41 @@ class TiledGGUFLinear(torch.nn.Module):
                             raw, rows, self.input_width, self.device
                         )
                     else:
-                        if os.environ.get("H3_TRITON_Q3K_DECODE", "0") == "1":
+                        global _TRITON_Q3K_PARITY_CHECKED, _TRITON_Q3K_DISABLED
+                        use_triton_q3k = (
+                            os.environ.get("H3_TRITON_Q3K_DECODE", "0") == "1"
+                            and not _TRITON_Q3K_DISABLED
+                        )
+                        if use_triton_q3k:
                             try:
-                                from .h3_triton_q3k import decode_q3k_triton
-                            except ImportError:
-                                from h3_triton_q3k import decode_q3k_triton
-                            weight = decode_q3k_triton(
-                                raw, rows, self.input_width, self.device
-                            )
+                                try:
+                                    from .h3_triton_q3k import decode_q3k_triton
+                                except ImportError:
+                                    from h3_triton_q3k import decode_q3k_triton
+                                weight = decode_q3k_triton(
+                                    raw, rows, self.input_width, self.device
+                                )
+                                if not _TRITON_Q3K_PARITY_CHECKED:
+                                    reference = _decode_q3k_torch(
+                                        raw, rows, self.input_width, self.device
+                                    )
+                                    torch.testing.assert_close(
+                                        weight, reference, rtol=0, atol=0
+                                    )
+                                    del reference
+                                    _TRITON_Q3K_PARITY_CHECKED = True
+                            except Exception as exc:
+                                _TRITON_Q3K_DISABLED = True
+                                import warnings
+                                warnings.warn(
+                                    "Triton Q3_K decoder failed or did not match "
+                                    "the PyTorch reference; disabling it and "
+                                    f"falling back to PyTorch. Cause: {exc}",
+                                    RuntimeWarning,
+                                )
+                                weight = _decode_q3k_torch(
+                                    raw, rows, self.input_width, self.device
+                                )
                         else:
                             weight = _decode_q3k_torch(
                                 raw, rows, self.input_width, self.device
