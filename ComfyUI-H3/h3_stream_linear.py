@@ -672,7 +672,7 @@ def decode_q2k(raw):
 # ============================================================
 
 @torch.inference_mode()
-def _decode_q2k_torch(raw, row_count, input_width, device):
+def _decode_q2k_torch(raw, row_count, input_width, device, pinned_sources=None):
     """
     Transfer the compact Q2_K bytes to the target device and decode there.
 
@@ -691,8 +691,12 @@ def _decode_q2k_torch(raw, row_count, input_width, device):
             f"Q2_K tile byte count mismatch: {raw_array.size} != {expected_bytes}"
         )
 
-    # Copy only compressed bytes out of the read-only mmap before transfer.
-    packed = torch.from_numpy(raw_array.copy()).to(device=device)
+    # Copy only compressed bytes out of the read-only mmap, then use
+    # pinned staging memory for an asynchronous transfer.
+    packed_cpu = torch.from_numpy(raw_array.copy()).pin_memory()
+    packed = packed_cpu.to(device=device, non_blocking=True)
+    if pinned_sources is not None:
+        pinned_sources.append((packed_cpu, packed_cpu.numel() * packed_cpu.element_size()))
     blocks = packed.view(block_count, Q2K_BLOCK_BYTES)
 
     scales = blocks[:, :16].to(torch.int32).view(block_count, 2, 4, 2)
@@ -1102,9 +1106,16 @@ class TiledGGUFLinear(torch.nn.Module):
     
                     if self.device.type == "cuda" and self.ggml_type in (TYPE_Q2_K, TYPE_Q3_K):
                         if self.ggml_type == TYPE_Q2_K:
+                            pinned_count_before = len(pinned_sources)
                             weight = _decode_q2k_torch(
-                                raw, rows, self.input_width, self.device
+                                raw,
+                                rows,
+                                self.input_width,
+                                self.device,
+                                pinned_sources=pinned_sources,
                             )
+                            for _source, pinned_bytes in pinned_sources[pinned_count_before:]:
+                                self.gguf.memory_stats.add_host(pinned_bytes)
                         else:
                             global _TRITON_Q3K_PARITY_CHECKED, _TRITON_Q3K_DISABLED, _TRITON_Q3K_ATTEMPT_LOGGED
                             use_triton_q3k = (
