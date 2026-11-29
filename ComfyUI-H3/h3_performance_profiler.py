@@ -215,23 +215,34 @@ class H3PerformanceProfiler:
                         projection.forward = original
 
                 events = {event.key: event for event in profiler.key_averages()}
+
+                def event_device_time_us(event):
+                    # PyTorch 2.9 exposes the inclusive accelerator time as
+                    # device_time_total. Older releases used cuda_time_total.
+                    # Prefer the generic property, but retain compatibility
+                    # with older profiler event objects.
+                    value = getattr(event, "device_time_total", None)
+                    if value is None:
+                        value = getattr(event, "cuda_time_total", 0.0)
+                    return float(value or 0.0)
+
                 stage_lines = []
                 for label, _projection in projection_labels:
                     event = events.get(label)
                     if event is None:
                         stage_lines.append(f"{label}: no profiler event recorded")
                         continue
-                    cuda_us = getattr(event, "cuda_time_total", 0.0)
+                    device_us = event_device_time_us(event)
                     stage_lines.append(
                         f"{label}: CPU total={event.cpu_time_total / 1000.0:.2f} ms; "
-                        f"CUDA total={cuda_us / 1000.0:.2f} ms"
+                        f"CUDA/device total={device_us / 1000.0:.2f} ms"
                     )
                 attention_event = events.get("H3/Attention")
                 if attention_event is not None:
-                    cuda_us = getattr(attention_event, "cuda_time_total", 0.0)
+                    device_us = event_device_time_us(attention_event)
                     stage_lines.append(
                         f"H3/Attention: CPU total={attention_event.cpu_time_total / 1000.0:.2f} ms; "
-                        f"CUDA total={cuda_us / 1000.0:.2f} ms"
+                        f"CUDA/device total={device_us / 1000.0:.2f} ms"
                     )
                 stage_table = "\n".join(stage_lines)
 
