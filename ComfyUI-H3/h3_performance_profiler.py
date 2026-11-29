@@ -337,10 +337,11 @@ class H3PerformanceProfiler:
             f"{int(latent_t)}x{int(latent_h)}x{int(latent_w)}, "
             f"audio latent={int(audio_t)} steps\n"
             "Profiler diagnostic build: H3-TILE-DIAG-2026-11-29-B\n"
-            f"Profiler source: {__file__}\n"            f"Transformer block class source: {inspect.getsourcefile(H3TransformerBlock)}\\n"
-            f"Imported CUDA_MIN_ROW_TILE: {int(CUDA_MIN_ROW_TILE)}\\n"
-            f"Block tile state before profiler .to(cuda): {runtime_tile_state_before}\\n"
-            f"Block tile state after profiler .to(cuda): {runtime_tile_state_after_move}\\n"
+            f"Profiler source: {__file__}\n"
+            f"Transformer block class source: {inspect.getsourcefile(H3TransformerBlock)}\n"
+            f"Imported CUDA_MIN_ROW_TILE: {int(CUDA_MIN_ROW_TILE)}\n"
+            f"Block tile state before profiler .to(cuda): {runtime_tile_state_before}\n"
+            f"Block tile state after profiler .to(cuda): {runtime_tile_state_after_move}\n"
 
             "Active CUDA projection tiles: "
             + ", ".join(
