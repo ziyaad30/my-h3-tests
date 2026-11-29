@@ -4,8 +4,11 @@ This is a separate RES multistep sampler that accepts endpoint latents
 pre-encoded by ComfyUI's native H3 VAE Encode node.
 """
 import gc
+import logging
 
 import torch
+
+log = logging.getLogger("MiniMax H3")
 
 from .h3_engine import NUM_BLOCKS
 
@@ -93,11 +96,10 @@ class H3Sampler_prototype:
             raise ValueError(f"RAM trim interval must be between 1 and {NUM_BLOCKS} blocks.")
 
         if lora is None and steps < 20:
-            print(
-                "[H3 sampler_prototype warning] No LoRA is connected and RES Multistep is experimental. "
-                "For the base H3 checkpoint, use the standard H3 Sampler (Euler) with "
-                "the reference 50-step default; low-step RES output is not a validated base-model path.",
-                flush=True,
+            log.warning(
+                "No LoRA is connected and RES Multistep is experimental. For the base "
+                "H3 checkpoint, use the standard H3 Sampler (Euler) with the reference "
+                "50-step default; low-step RES output is not a validated base-model path."
             )
 
         from comfy.utils import ProgressBar
@@ -161,16 +163,16 @@ class H3Sampler_prototype:
 
         def update_progress(completed, total):
             progress.update_absolute(completed, total)
-            if completed % 5 == 0 or completed == total:
+            if (completed % 5 == 0 or completed == total) and log.isEnabledFor(logging.DEBUG):
                 stats = gguf.memory_stats.snapshot()
                 mib = 1024.0 * 1024.0
-                print(
-                    "[H3 Sampler_prototype - Native VAE Latents] "
-                    f"peak streamed tile: {stats['peak_vram_bytes'] / mib:.2f} MiB; "
-                    f"host staging: {stats['active_host_bytes'] / mib:.2f} MiB active "
-                    f"(peak {stats['peak_host_bytes'] / mib:.2f} MiB); "
-                    f"GGUF mmap: {gguf_file_size / (1024 ** 2):.1f} MiB",
-                    flush=True,
+                log.debug(
+                    "H3 streamed memory | peak tile=%.2f MiB | host staging=%.2f MiB "
+                    "active (peak %.2f MiB) | GGUF mmap=%.1f MiB",
+                    stats["peak_vram_bytes"] / mib,
+                    stats["active_host_bytes"] / mib,
+                    stats["peak_host_bytes"] / mib,
+                    gguf_file_size / (1024 ** 2),
                 )
             _check_interrupted()
 
@@ -180,13 +182,12 @@ class H3Sampler_prototype:
             import comfy.model_management
             comfy.model_management.load_models_gpu([model], memory_required=0)
 
-            print(
-                f"[H3 Sampler_prototype RES Multistep] {width}x{height}, {frames} frames at {fps:g} FPS, "
-                f"{steps} evaluations, video shift={video_shift:g}, "
-                f"audio shift={audio_shift:g}, seed={seed}; "
-                f"RAM trim={'on' if trim_working_set else 'off'}"
-                + (f" every {trim_interval_blocks} blocks" if trim_working_set else ""),
-                flush=True,
+            log.info(
+                "H3 Sampler RES Multistep | %dx%d | %d frames at %g FPS | %d evaluations | "
+                "video_shift=%g | audio_shift=%g | seed=%d | RAM trim=%s%s",
+                width, height, frames, fps, steps, video_shift, audio_shift, seed,
+                "on" if trim_working_set else "off",
+                f" every {trim_interval_blocks} blocks" if trim_working_set else "",
             )
             video_latent, audio_latent, elapsed, _, _ = transformer.sample(
                 text_states=text_states,
@@ -213,9 +214,9 @@ class H3Sampler_prototype:
             del text_states, keyframes
             gc.collect()
             _check_interrupted()
-            print(
-                f"[H3 Sampler RES Multistep] Joint audio/video sampling completed in {elapsed:.2f}s.",
-                flush=True,
+            log.info(
+                "H3 Sampler RES Multistep joint audio/video sampling completed in %.2fs.",
+                elapsed,
             )
             return (
                 {"samples": video_latent.detach().to(device="cpu", dtype=torch.float32).contiguous()},
