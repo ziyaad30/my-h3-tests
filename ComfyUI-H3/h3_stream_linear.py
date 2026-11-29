@@ -1052,6 +1052,17 @@ class TiledGGUFLinear(torch.nn.Module):
                 f"weight width {self.input_width}"
             )
 
+        # Reassert the CUDA minimum at execution time. ComfyUI can move
+        # modules between devices through several patcher paths; relying only
+        # on the parent block's _apply hook can leave a stale CPU row tile.
+        effective_row_tile = (
+            max(self.requested_row_tile, CUDA_MIN_ROW_TILE)
+            if self.device.type == "cuda"
+            else self.requested_row_tile
+        )
+        if self.row_tile != effective_row_tile:
+            self.row_tile = effective_row_tile
+
         tokens = x.shape[0]
 
         if tokens == 0:
