@@ -112,10 +112,10 @@ class H3Ref2VALoRADiagnostic:
             )
             baseline_output = baseline_block(
                 hidden.clone(),
-                modulation,
-                adaln_indices,
-                positions,
-                inv_freq,
+                modulation.clone(),
+                adaln_indices.clone(),
+                positions.clone(),
+                inv_freq.clone(),
             )
             if (
                 baseline_output.shape != hidden.shape
@@ -141,10 +141,10 @@ class H3Ref2VALoRADiagnostic:
             block.lora = measured
             output = block(
                 hidden.clone(),
-                modulation,
-                adaln_indices,
-                positions,
-                inv_freq,
+                modulation.clone(),
+                adaln_indices.clone(),
+                positions.clone(),
+                inv_freq.clone(),
             )
 
             output_delta = output.float() - baseline_output.float()
