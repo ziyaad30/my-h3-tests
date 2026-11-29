@@ -1,8 +1,7 @@
-"""Ref2VA image-reference VAE encoding diagnostic.
+"""Single-block Ref2VA + Turbo LoRA execution diagnostic.
 
-This first conditioning-stage node mirrors ComfyUI's official Ref2VA image
-reference preprocessing. It encodes one IMAGE input and returns the reference
-block in the payload shape consumed by the H3 Ref2VA packed-layout path.
+Uses the real Ref2VA GGUF block and the connected H3 Turbo LoRA. No image
+preprocessing, VAE work, sampling, or full-model generation is performed.
 """
 
 from __future__ import annotations
@@ -12,142 +11,163 @@ import math
 
 import torch
 
+from .h3_transformer_ops import H3TransformerBlock, read_checkpoint_vector
+
 
 log = logging.getLogger("MiniMax H3")
 
-CANVAS_MULTIPLE = 32
-REF_IMAGE_SHORT_EDGE = 2048
+
+class _MeasuredLoRABlock:
+    """Measure the actual adapter deltas while the transformer block runs."""
+
+    def __init__(self, adapter):
+        self.adapter = adapter
+        self.measurements = {}
+
+    @staticmethod
+    def _measure(name, before, after):
+        delta = after - before
+        value = delta.float()
+        rms = torch.sqrt(torch.mean(value.square())).item()
+        maximum = value.abs().max().item()
+        if not math.isfinite(rms) or not math.isfinite(maximum):
+            raise FloatingPointError(f"Non-finite LoRA delta in {name}")
+        return rms, maximum
+
+    def add_qkv(self, x, output):
+        before = output.clone()
+        self.adapter.add_qkv(x, output)
+        self.measurements["qkv"] = self._measure("qkv", before, output)
+        return output
+
+    def add_linear(self, name, x, output):
+        before = output.clone()
+        self.adapter.add_linear(name, x, output)
+        self.measurements[name] = self._measure(name, before, output)
+        return output
 
 
-def _resize_ref_image(image, width, height):
-    """Resize one ComfyUI IMAGE batch to [1, height, width, 3]."""
-    import comfy.utils
-
-    samples = image[:1, ..., :3].movedim(-1, 1)
-    samples = comfy.utils.common_upscale(
-        samples, width, height, "lanczos", "disabled"
-    )
-    return samples.movedim(1, -1)
-
-
-def _reference_dimensions(source_width, source_height, width, height, mode):
-    if mode == "match":
-        scale = min(
-            1.0,
-            math.sqrt((width * height) / (source_width * source_height)),
-        )
-    elif mode == "max":
-        scale = min(
-            1.0,
-            REF_IMAGE_SHORT_EDGE / min(source_width, source_height),
-        )
-    else:
-        raise ValueError(f"Unsupported Ref2VA image size mode: {mode!r}")
-
-    target_width = max(
-        CANVAS_MULTIPLE,
-        round(source_width * scale / CANVAS_MULTIPLE) * CANVAS_MULTIPLE,
-    )
-    target_height = max(
-        CANVAS_MULTIPLE,
-        round(source_height * scale / CANVAS_MULTIPLE) * CANVAS_MULTIPLE,
-    )
-    return target_width, target_height
-
-
-class H3Ref2VAImageReferenceEncode:
-    """Encode one still-image reference using the supplied H3 video VAE."""
+class H3Ref2VALoRADiagnostic:
+    """Execute one real Ref2VA transformer block with the connected Turbo LoRA."""
 
     @classmethod
     def INPUT_TYPES(cls):
         return {
             "required": {
-                "image": ("IMAGE",),
-                "vae": ("VAE",),
-                "generation_width": (
-                    "INT", {"default": 1344, "min": 32, "max": 8192, "step": 32}
-                ),
-                "generation_height": (
-                    "INT", {"default": 768, "min": 32, "max": 8192, "step": 32}
-                ),
-                "ref_image_size": (["match", "max"], {"default": "match"}),
+                "ref2va_model": ("H3_REF2VA_MODEL",),
+                "lora": ("H3_LORA",),
+                "block_index": ("INT", {"default": 0, "min": 0, "max": 49}),
             }
         }
 
-    RETURN_TYPES = ("H3_REF2VA_REFS", "STRING")
-    RETURN_NAMES = ("reference_blocks", "report")
-    FUNCTION = "encode"
+    RETURN_TYPES = ("STRING",)
+    RETURN_NAMES = ("report",)
+    FUNCTION = "run_diagnostic"
     CATEGORY = "MiniMax H3/Ref2VA"
-    TITLE = "H3 Ref2VA Image Reference Encode (Diagnostic)"
+    TITLE = "H3 Ref2VA + Turbo LoRA Single-Block Test"
 
     @torch.inference_mode()
-    def encode(
-        self,
-        image,
-        vae,
-        generation_width,
-        generation_height,
-        ref_image_size="match",
-    ):
-        if not isinstance(image, torch.Tensor):
-            raise TypeError("Ref2VA image input must be a ComfyUI IMAGE tensor.")
-        if image.ndim != 4 or image.shape[0] < 1 or image.shape[-1] < 3:
-            raise ValueError(
-                "Expected IMAGE with shape [batch, height, width, channels>=3]; "
-                f"received {tuple(image.shape)}"
-            )
-        if generation_width % CANVAS_MULTIPLE or generation_height % CANVAS_MULTIPLE:
-            raise ValueError("Generation width and height must be multiples of 32.")
+    def run_diagnostic(self, ref2va_model, lora, block_index=0):
+        if getattr(ref2va_model, "closed", True):
+            raise RuntimeError("Ref2VA model handle is closed or invalid.")
+        gguf = getattr(ref2va_model, "gguf", None)
+        if gguf is None:
+            raise TypeError("Input is not a valid H3 Ref2VA model handle.")
+        if not callable(getattr(lora, "load_block", None)):
+            raise TypeError("Input does not implement the H3 LoRA block interface.")
+        if not 0 <= int(block_index) < 50:
+            raise ValueError("Ref2VA transformer block index must be in [0, 49].")
 
-        source_height, source_width = int(image.shape[1]), int(image.shape[2])
-        target_width, target_height = _reference_dimensions(
-            source_width,
-            source_height,
-            int(generation_width),
-            int(generation_height),
-            ref_image_size,
-        )
+        lock = getattr(ref2va_model, "execution_lock", None)
+        if lock is None:
+            raise TypeError("Ref2VA model handle has no execution lock.")
 
-        resized = _resize_ref_image(image, target_width, target_height)
-        latent = vae.encode(resized)
-        if not isinstance(latent, torch.Tensor):
-            raise TypeError(
-                "The supplied VAE returned a non-tensor latent: "
-                f"{type(latent).__name__}"
+        with lock:
+            if getattr(ref2va_model, "closed", True) or ref2va_model.gguf is None:
+                raise RuntimeError("Ref2VA model was closed before diagnostic execution.")
+
+            # CPU execution deliberately avoids competing with the user's
+            # 4-GB GPU workload. Projection weights remain streamed from GGUF.
+            block = H3TransformerBlock(
+                gguf,
+                int(block_index),
+                device="cpu",
+                row_tile=128,
+                token_tile=1,
+                query_chunk=1,
+                key_chunk=1,
+                lora=lora,
             )
-        if latent.numel() == 0 or not torch.isfinite(latent).all().item():
-            raise FloatingPointError(
-                "Ref2VA image VAE encoding returned an empty or non-finite latent."
+            if block.lora is None:
+                raise RuntimeError("The selected LoRA supplied no adapter for this block.")
+
+            measured = _MeasuredLoRABlock(block.lora)
+            block.lora = measured
+
+            hidden = torch.full((1, 5376), 0.01, dtype=torch.float32)
+            modulation = torch.zeros((1, 6, 5376), dtype=torch.float32)
+            modulation[:, 2, :] = 0.1
+            modulation[:, 5, :] = 0.1
+            adaln_indices = torch.zeros((1,), dtype=torch.long)
+            positions = torch.zeros((1, 3), dtype=torch.float32)
+            inv_freq = read_checkpoint_vector(gguf, "rope.inv_freq")
+
+            output = block(
+                hidden,
+                modulation,
+                adaln_indices,
+                positions,
+                inv_freq,
             )
 
-        # This is the reference-block schema used by ComfyUI's official H3
-        # Ref2VA packed layout. The latent tensor itself is left unmodified.
-        block = {
-            "kind": "image",
-            "latent_h": target_height // 16,
-            "latent_w": target_width // 16,
-            "latent": latent,
-        }
-        report = "\n".join(
-            [
-                "MINIMAX H3 REF2VA IMAGE REFERENCE ENCODE",
-                "=" * 64,
-                f"Source image: {source_width} x {source_height}",
-                f"Resized image: {target_width} x {target_height}",
-                f"Resize mode: {ref_image_size}",
-                f"VAE latent shape: {tuple(latent.shape)}",
-                f"VAE latent dtype: {latent.dtype}",
-                f"Reference latent grid: {block['latent_h']} x {block['latent_w']}",
-                f"Latent finite: {torch.isfinite(latent).all().item()}",
-                "",
-                "This diagnostic encodes one still-image reference only.",
-                "It does not run text encoding, transformer inference, or sampling.",
+            expected = {"qkv", "out_proj", "fc1", "fc2"}
+            missing = sorted(expected - set(measured.measurements))
+            if missing:
+                raise RuntimeError(
+                    "Transformer execution did not exercise LoRA targets: "
+                    + ", ".join(missing)
+                )
+            inactive = [
+                name for name, (rms, _) in measured.measurements.items()
+                if rms <= 0.0
             ]
-        )
-        log.info(
-            "Ref2VA image reference encoded: %s -> %s; latent=%s",
-            (source_width, source_height),
-            (target_width, target_height),
-            tuple(latent.shape),
-        )
-        return ([block], report)
+            if inactive:
+                raise RuntimeError(
+                    "LoRA produced zero measured deltas for: "
+                    + ", ".join(inactive)
+                )
+            if output.shape != hidden.shape or not torch.isfinite(output).all().item():
+                raise FloatingPointError("Ref2VA block output is invalid.")
+
+            lines = [
+                "MINIMAX H3 REF2VA + TURBO LORA SINGLE-BLOCK TEST",
+                "=" * 68,
+                f"Ref2VA checkpoint: {ref2va_model.path}",
+                f"LoRA checkpoint: {getattr(lora, 'path', '<adapter>').name if hasattr(getattr(lora, 'path', None), 'name') else getattr(lora, 'path', '<adapter>')}",
+                f"LoRA strength: {getattr(lora, 'strength', 'provided by adapter')}",
+                f"Transformer block: {int(block_index)} / 49",
+                "Execution device: CPU (streamed GGUF projections)",
+                f"Input shape: {tuple(hidden.shape)}",
+                f"Output shape: {tuple(output.shape)}",
+                "",
+                "MEASURED NON-ZERO LORA DELTAS",
+                "-" * 68,
+            ]
+            for name in ("qkv", "out_proj", "fc1", "fc2"):
+                rms, maximum = measured.measurements[name]
+                lines.append(f"{name}: RMS={rms:.8g} | max_abs={maximum:.8g}")
+            lines.extend([
+                "",
+                "PASS: the connected LoRA was loaded for this Ref2VA block.",
+                "PASS: the real Ref2VA transformer block executed.",
+                "PASS: QKV, attention output, FC1 and FC2 LoRA deltas were applied and measured.",
+                "Scope: one synthetic token through one transformer block; no full generation.",
+            ])
+
+            report = "\n".join(lines)
+            log.info(
+                "Ref2VA Turbo LoRA diagnostic passed for block %d using %s",
+                int(block_index),
+                getattr(lora, "path", "<adapter>"),
+            )
+            return (report,)
