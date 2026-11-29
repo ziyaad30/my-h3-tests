@@ -64,8 +64,6 @@ The transformer attention dispatch logs when the Triton path is reached. The ori
 - The H3 VAE is supplied through ComfyUI's normal `VAE` input. The native encode node calls the standard VAE `encode()` API, and the tiled decode node uses the supplied VAE.
 - Model weights are not included in this repository. Obtain checkpoints from their authorized sources and ensure they match the expected H3 architecture.
 
-**No LightVAE-Lite encoder checkpoint or standalone LightVAE encoder source directory is required by the currently registered workflow.** The active native endpoint-encode node uses ComfyUI's supplied H3 VAE instead.
-
 ## Important limitations
 
 - FL2VA sampling and the fused Triton attention path are experimental.
