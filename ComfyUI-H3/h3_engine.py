@@ -781,7 +781,7 @@ class H3InferenceEngine:
             final_timestep_indices,
         ) = self._build_timestep_indices(sigma_video, sigma_audio)
 
-        log.info(
+        log.debug(
             "Denoising evaluation %d/%d | sigma_v=%.7f sigma_a=%.7f | sequence=%d",
             step_index, total_steps, sigma_video, sigma_audio, hidden.shape[0],
         )
