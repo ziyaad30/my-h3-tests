@@ -33,6 +33,7 @@ Supported GGML types:
 """
 
 import argparse
+import logging
 import mmap
 import os
 import struct
@@ -42,6 +43,9 @@ import time
 import numpy as np
 import torch
 from numba import config, njit, prange, set_num_threads
+
+
+log = logging.getLogger("MiniMax H3")
 
 
 # ============================================================
@@ -70,6 +74,7 @@ Q3K_BLOCK_BYTES = 110
 # established PyTorch decoder; a failure disables it for the session.
 _TRITON_Q3K_PARITY_CHECKED = False
 _TRITON_Q3K_DISABLED = False
+_TRITON_Q3K_ATTEMPT_LOGGED = False
 
 # Measured on the GTX 1650:
 # 2048 was fastest in both streamed linear and transformer
@@ -1096,13 +1101,23 @@ class TiledGGUFLinear(torch.nn.Module):
                             raw, rows, self.input_width, self.device
                         )
                     else:
-                        global _TRITON_Q3K_PARITY_CHECKED, _TRITON_Q3K_DISABLED
+                        global (
+                            _TRITON_Q3K_PARITY_CHECKED,
+                            _TRITON_Q3K_DISABLED,
+                            _TRITON_Q3K_ATTEMPT_LOGGED,
+                        )
                         use_triton_q3k = (
                             os.environ.get("H3_TRITON_Q3K_DECODE", "0") == "1"
                             and not _TRITON_Q3K_DISABLED
                         )
                         if use_triton_q3k:
                             try:
+                                if not _TRITON_Q3K_ATTEMPT_LOGGED:
+                                    log.info(
+                                        "Attempting experimental Triton Q3_K decoder; "
+                                        "the first tile will be checked against PyTorch."
+                                    )
+                                    _TRITON_Q3K_ATTEMPT_LOGGED = True
                                 try:
                                     from .h3_triton_q3k import decode_q3k_triton
                                 except ImportError:
@@ -1119,14 +1134,18 @@ class TiledGGUFLinear(torch.nn.Module):
                                     )
                                     del reference
                                     _TRITON_Q3K_PARITY_CHECKED = True
+                                    log.info(
+                                        "Triton Q3_K decoder parity check PASSED; "
+                                        "using the Triton decoder."
+                                    )
                             except Exception as exc:
                                 _TRITON_Q3K_DISABLED = True
-                                import warnings
-                                warnings.warn(
+                                log.warning(
                                     "Triton Q3_K decoder failed or did not match "
                                     "the PyTorch reference; disabling it and "
-                                    f"falling back to PyTorch. Cause: {exc}",
-                                    RuntimeWarning,
+                                    "falling back to PyTorch. Cause: %s",
+                                    exc,
+                                    exc_info=True,
                                 )
                                 weight = _decode_q3k_torch(
                                     raw, rows, self.input_width, self.device
