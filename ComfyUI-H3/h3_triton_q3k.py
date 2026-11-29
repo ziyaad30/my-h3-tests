@@ -8,6 +8,15 @@ from __future__ import annotations
 
 import numpy as np
 import torch
+from contextlib import nullcontext
+
+
+def _q3k_profile_range(name):
+    try:
+        from . import h3_stream_linear
+        return h3_stream_linear._stream_profile_range(name)
+    except (ImportError, AttributeError):
+        return nullcontext()
 
 try:
     import triton
@@ -89,10 +98,12 @@ def decode_q3k_triton(raw, row_count, input_width, device):
     # until CUDA has consumed it. Pin this tile and enqueue the transfer
     # asynchronously; the decode kernel is launched on the same current
     # stream, so stream ordering guarantees the bytes are ready before use.
-    packed_cpu = torch.from_numpy(
-        np.frombuffer(raw, dtype=np.uint8).copy()
-    ).pin_memory()
-    packed = packed_cpu.to(device=device, non_blocking=True)
+    with _q3k_profile_range("H3/Q3K host staging"):
+        packed_cpu = torch.from_numpy(
+            np.frombuffer(raw, dtype=np.uint8).copy()
+        ).pin_memory()
+    with _q3k_profile_range("H3/Q3K H2D transfer"):
+        packed = packed_cpu.to(device=device, non_blocking=True)
     expected = block_count * 110
     if packed.numel() != expected:
         raise ValueError(f"Q3_K tile byte count mismatch: {packed.numel()} != {expected}")
@@ -102,7 +113,8 @@ def decode_q3k_triton(raw, row_count, input_width, device):
         device=device,
         dtype=torch.float32,
     )
-    _q3k_decode_kernel[(block_count,)](packed, output, block_count, num_warps=4)
+    with _q3k_profile_range("H3/Q3K Triton decode kernel"):
+        _q3k_decode_kernel[(block_count,)](packed, output, block_count, num_warps=4)
 
     # Keep the pinned source alive with the decoded tile until its consumer
     # releases the output. This avoids recycling host storage before the
