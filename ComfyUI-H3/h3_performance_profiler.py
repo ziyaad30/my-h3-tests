@@ -310,7 +310,7 @@ class H3PerformanceProfiler:
                     "H3/Projection GEMM",
                 ):
                     stage_lines.append(format_range(label, include_calls=True))
-                stage_table = "\\n".join(stage_lines)
+                stage_table = "\n".join(stage_lines)
 
                 cpu_table = profiler.key_averages().table(
                     sort_by="self_cpu_time_total",
