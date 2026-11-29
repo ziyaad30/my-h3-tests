@@ -18,7 +18,7 @@ from .h3_transformer_ops import CUDA_MIN_ROW_TILE, H3TransformerBlock, read_chec
 log = logging.getLogger("MiniMax H3")
 
 # Increment this identifier for every profiler revision pushed for user testing.
-VERSION_TEST_NUMBER = "H3-VERSION-TEST-2026-11-29-001"
+VERSION_TEST_NUMBER = "H3-VERSION-TEST-2026-11-29-002"
 
 
 class H3PerformanceProfiler:
@@ -43,7 +43,7 @@ class H3PerformanceProfiler:
     RETURN_NAMES = ("report",)
     FUNCTION = "profile"
     CATEGORY = "MiniMax H3/Diagnostics"
-    TITLE = "H3 Performance Profiler (Single Block)"
+    TITLE = "H3 Projection Tile Benchmark (Single Block)"
     OUTPUT_NODE = True
 
     @torch.inference_mode()
@@ -162,91 +162,85 @@ class H3PerformanceProfiler:
                     )
                 },
             }
-            block.to(device=device)
-            runtime_tile_state_after_move = {
-                "block_device": str(block.device),
-                "block_row_tile": int(block.row_tile),
-                "projections": {
-                    label: {
-                        "row_tile": int(projection.row_tile),
-                        "requested_row_tile": int(projection.requested_row_tile),
-                        "device": str(projection.device),
-                    }
-                    for label, projection in (
-                        ("QKV", block.qkv_proj),
-                        ("Output", block.out_proj),
-                        ("MLP FC1", block.fc1),
-                        ("MLP FC2", block.fc2),
-                    )
-                },
+            from . import h3_transformer_ops as ops_module
+            from . import h3_stream_linear as stream_module
+
+            original_ops_tile = ops_module.CUDA_MIN_ROW_TILE
+            original_stream_tile = stream_module.CUDA_MIN_ROW_TILE
+            original_requests = {
+                projection: int(projection.requested_row_tile)
+                for projection in (
+                    block.qkv_proj, block.out_proj, block.fc1, block.fc2
+                )
             }
+
+            projection_labels = (
+                ("H3/QKV projection", block.qkv_proj),
+                ("H3/Attention output projection", block.out_proj),
+                ("H3/MLP FC1 projection", block.fc1),
+                ("H3/MLP FC2 projection", block.fc2),
+            )
+            original_forwards = []
+
+            def make_profiled_forward(original_forward, label):
+                def profiled_forward(*args, **kwargs):
+                    with torch.profiler.record_function(label):
+                        return original_forward(*args, **kwargs)
+                return profiled_forward
+
+            for label, projection in projection_labels:
+                original = projection.forward
+                original_forwards.append((projection, original))
+                projection.forward = make_profiled_forward(original, label)
+
+            stream_module.H3_STREAM_PROFILE_ENABLED = True
+            original_attention = ops_module.streamed_attention
+
+            def profiled_attention(*args, **kwargs):
+                with torch.profiler.record_function("H3/Attention"):
+                    return original_attention(*args, **kwargs)
+
+            ops_module.streamed_attention = profiled_attention
+            tile_results = []
+
             try:
-                # Warm up this exact sequence shape so first-use Triton JIT
-                # compilation is not mixed into the measured profile.
-                _ = block(
-                    hidden_states,
-                    modulation_table,
-                    adaln_indices,
-                    position_ids,
-                    inv_freq,
-                )
-                del _
-                torch.cuda.synchronize(device)
-                gc.collect()
-                torch.cuda.reset_peak_memory_stats(device)
+                # Compare the known 128-row baseline against larger tiles.
+                # Every candidate gets its own warm-up and measured pass using
+                # the same checkpoint block and identical synthetic inputs.
+                for candidate_tile in (128, 256, 512):
+                    ops_module.CUDA_MIN_ROW_TILE = candidate_tile
+                    stream_module.CUDA_MIN_ROW_TILE = candidate_tile
+                    block.to(device=device)
 
-                # Capture the actual CUDA-side projection settings before the
-                # block is moved back to CPU in the cleanup path below.
-                active_projection_tiles = {
-                    label: {
-                        "row_tile": int(projection.row_tile),
-                        "requested_row_tile": int(projection.requested_row_tile),
-                        "token_tile": int(projection.token_tile),
-                        "device": str(projection.device),
+                    active_projection_tiles = {
+                        label: {
+                            "row_tile": int(projection.row_tile),
+                            "requested_row_tile": int(projection.requested_row_tile),
+                            "token_tile": int(projection.token_tile),
+                            "device": str(projection.device),
+                        }
+                        for label, projection in (
+                            ("QKV", block.qkv_proj),
+                            ("Output", block.out_proj),
+                            ("MLP FC1", block.fc1),
+                            ("MLP FC2", block.fc2),
+                        )
                     }
-                    for label, projection in (
-                        ("QKV", block.qkv_proj),
-                        ("Output", block.out_proj),
-                        ("MLP FC1", block.fc1),
-                        ("MLP FC2", block.fc2),
+
+                    # Warm up each tile independently so allocator effects and
+                    # first-use kernel setup are not charged to its measurement.
+                    _ = block(
+                        hidden_states,
+                        modulation_table,
+                        adaln_indices,
+                        position_ids,
+                        inv_freq,
                     )
-                }
+                    del _
+                    torch.cuda.synchronize(device)
+                    gc.collect()
+                    torch.cuda.reset_peak_memory_stats(device)
 
-                from . import h3_transformer_ops as ops_module
-
-                # Label the four streamed checkpoint projections and the
-                # active attention implementation so their inclusive CPU/CUDA
-                # times can be separated in the profiler output.
-                projection_labels = (
-                    ("H3/QKV projection", block.qkv_proj),
-                    ("H3/Attention output projection", block.out_proj),
-                    ("H3/MLP FC1 projection", block.fc1),
-                    ("H3/MLP FC2 projection", block.fc2),
-                )
-                original_forwards = []
-
-                def make_profiled_forward(original_forward, label):
-                    def profiled_forward(*args, **kwargs):
-                        with torch.profiler.record_function(label):
-                            return original_forward(*args, **kwargs)
-                    return profiled_forward
-
-                for label, projection in projection_labels:
-                    original = projection.forward
-                    original_forwards.append((projection, original))
-                    projection.forward = make_profiled_forward(original, label)
-
-                from . import h3_stream_linear as stream_module
-                stream_module.H3_STREAM_PROFILE_ENABLED = True
-
-                original_attention = ops_module.streamed_attention
-
-                def profiled_attention(*args, **kwargs):
-                    with torch.profiler.record_function("H3/Attention"):
-                        return original_attention(*args, **kwargs)
-
-                ops_module.streamed_attention = profiled_attention
-                try:
                     activities = [
                         torch.profiler.ProfilerActivity.CPU,
                         torch.profiler.ProfilerActivity.CUDA,
@@ -268,74 +262,125 @@ class H3PerformanceProfiler:
                         del _
                         torch.cuda.synchronize(device)
                     elapsed = time.perf_counter() - start_time
-                finally:
-                    ops_module.streamed_attention = original_attention
-                    stream_module.H3_STREAM_PROFILE_ENABLED = False
-                    for projection, original in original_forwards:
-                        projection.forward = original
 
-                # Aggregate record_function ranges through key_averages().
-                # profiler.events() can expose paired CPU/device records for
-                # the same range; summing those records double-counts calls
-                # and device time. key_averages() reports one aggregate per
-                # range name, matching the counts shown in the operator table.
-                range_averages = {
-                    event.key: event
-                    for event in profiler.key_averages()
-                }
+                    range_averages = {
+                        event.key: event
+                        for event in profiler.key_averages()
+                    }
 
-                def format_range(label, include_calls=False):
-                    event = range_averages.get(label)
-                    if event is None:
-                        return f"{label}: no profiler event recorded"
-                    cpu_us = float(event.cpu_time_total or 0.0)
-                    cuda_us = float(
-                        getattr(event, "device_time_total", 0.0) or 0.0
+                    def get_range(label):
+                        event = range_averages.get(label)
+                        if event is None:
+                            return (0.0, 0.0, 0)
+                        cpu_ms = float(event.cpu_time_total or 0.0) / 1000.0
+                        cuda_ms = float(
+                            getattr(event, "device_time_total", 0.0) or 0.0
+                        ) / 1000.0
+                        return (cpu_ms, cuda_ms, int(event.count))
+
+                    stage_names = (
+                        "H3/QKV projection",
+                        "H3/Attention output projection",
+                        "H3/MLP FC1 projection",
+                        "H3/MLP FC2 projection",
+                        "H3/Attention",
+                        "H3/Weight mmap read",
+                        "H3/Q3K host staging",
+                        "H3/Q3K H2D transfer",
+                        "H3/Q3K Triton decode kernel",
+                        "H3/Projection GEMM",
                     )
-                    result = (
-                        f"{label}: CPU total={cpu_us / 1000.0:.2f} ms; "
-                        f"CUDA total={cuda_us / 1000.0:.2f} ms"
-                    )
-                    if include_calls:
-                        result += f"; calls={event.count}"
-                    return result
+                    stage_lines = []
+                    stage_values = {}
+                    for label in stage_names:
+                        cpu_ms, cuda_ms, calls = get_range(label)
+                        stage_values[label] = {
+                            "cpu_ms": cpu_ms,
+                            "cuda_ms": cuda_ms,
+                            "calls": calls,
+                        }
+                        stage_lines.append(
+                            f"{label}: CPU total={cpu_ms:.2f} ms; "
+                            f"CUDA total={cuda_ms:.2f} ms; calls={calls}"
+                        )
 
-                stage_lines = [
-                    format_range(label)
-                    for label, _projection in projection_labels
-                ]
-                stage_lines.append(format_range("H3/Attention"))
-                for label in (
-                    "H3/Weight mmap read",
-                    "H3/Q3K host staging",
-                    "H3/Q3K H2D transfer",
-                    "H3/Q3K Triton decode kernel",
-                    "H3/Projection GEMM",
-                ):
-                    stage_lines.append(format_range(label, include_calls=True))
-                stage_table = "\n".join(stage_lines)
-
-                cpu_table = profiler.key_averages().table(
-                    sort_by="self_cpu_time_total",
-                    row_limit=18,
-                )
-                try:
+                    peak_mib = torch.cuda.max_memory_allocated(device) / (1024 ** 2)
                     cuda_table = profiler.key_averages().table(
                         sort_by="self_cuda_time_total",
-                        row_limit=12,
+                        row_limit=8,
                     )
-                except Exception as exc:
-                    cuda_table = f"CUDA operator summary unavailable: {exc}"
+                    cpu_table = profiler.key_averages().table(
+                        sort_by="self_cpu_time_total",
+                        row_limit=8,
+                    )
+                    tile_results.append({
+                        "tile": candidate_tile,
+                        "elapsed": elapsed,
+                        "peak_mib": peak_mib,
+                        "stages": stage_values,
+                        "stage_table": "\n".join(stage_lines),
+                        "cuda_table": cuda_table,
+                        "cpu_table": cpu_table,
+                        "active_tiles": active_projection_tiles,
+                    })
 
-                peak_mib = torch.cuda.max_memory_allocated(device) / (1024 ** 2)
+                    # Return the block to CPU between candidates. Restore its
+                    # original requested tile so this diagnostic cannot leave
+                    # the cached model configured to the final test candidate.
+                    block.to(device="cpu")
+                    for projection, requested in original_requests.items():
+                        projection.requested_row_tile = requested
+                        projection.row_tile = requested
+                    gc.collect()
             finally:
+                ops_module.streamed_attention = original_attention
+                ops_module.CUDA_MIN_ROW_TILE = original_ops_tile
+                stream_module.CUDA_MIN_ROW_TILE = original_stream_tile
+                stream_module.H3_STREAM_PROFILE_ENABLED = False
+                for projection, original in original_forwards:
+                    projection.forward = original
                 block.lora = previous_lora
                 block.to(device="cpu")
+                for projection, requested in original_requests.items():
+                    projection.requested_row_tile = requested
+                    projection.row_tile = requested
                 del hidden_states, modulation_table, adaln_indices, position_ids, inv_freq
                 gc.collect()
 
+            baseline = next(result for result in tile_results if result["tile"] == 128)
+            summary_lines = [
+                "Row tile | Wall time | GEMM CUDA | Attention CUDA | Host staging CPU | Peak VRAM"
+            ]
+            for result in tile_results:
+                stages = result["stages"]
+                summary_lines.append(
+                    f"{result['tile']:>8} | "
+                    f"{result['elapsed']:.3f} s | "
+                    f"{stages['H3/Projection GEMM']['cuda_ms']:.2f} ms | "
+                    f"{stages['H3/Attention']['cuda_ms']:.2f} ms | "
+                    f"{stages['H3/Q3K host staging']['cpu_ms']:.2f} ms | "
+                    f"{result['peak_mib']:.1f} MiB"
+                )
+            tile_benchmark_table = "\n".join(summary_lines)
+            stage_table = "\n\n".join(
+                f"ROW TILE {result['tile']}\n{result['stage_table']}"
+                for result in tile_results
+            )
+            cuda_table = "\n\n".join(
+                f"ROW TILE {result['tile']}\n{result['cuda_table']}"
+                for result in tile_results
+            )
+            cpu_table = baseline["cpu_table"]
+            elapsed = baseline["elapsed"]
+            peak_mib = baseline["peak_mib"]
+            active_projection_tiles = baseline["active_tiles"]
+            runtime_tile_state_after_move = {
+                "block_device": "cpu (restored after each candidate)",
+                "baseline_row_tile": 128,
+                "tested_row_tiles": [128, 256, 512],
+            }
         report = (
-            "H3 SINGLE-BLOCK PERFORMANCE PROFILE\n"
+            "H3 PROJECTION ROW-TILE BENCHMARK\n"
             "=====================================\n"
             f"Checkpoint: {handle.path}\n"
             f"Block: {int(block_index) + 1}/50\n"
@@ -343,40 +388,34 @@ class H3PerformanceProfiler:
             f"Layout: text={int(text_tokens):,}, video latent="
             f"{int(latent_t)}x{int(latent_h)}x{int(latent_w)}, "
             f"audio latent={int(audio_t)} steps\n"
-            "Profiler diagnostic build: H3-STREAM-DIAG-2026-11-29-D\n"
+            "Profiler diagnostic build: H3-STREAM-DIAG-2026-11-29-E\n"
             f"Version test number: {VERSION_TEST_NUMBER}\n"
             f"Profiler source: {__file__}\n"
             f"Transformer block class source: {inspect.getsourcefile(H3TransformerBlock)}\n"
             f"Imported CUDA_MIN_ROW_TILE: {int(CUDA_MIN_ROW_TILE)}\n"
-            f"Block tile state before profiler .to(cuda): {runtime_tile_state_before}\n"
-            f"Block tile state after profiler .to(cuda): {runtime_tile_state_after_move}\n"
-
-            "Active CUDA projection tiles: "
-            + ", ".join(
-                f"{name}={values['row_tile']} rows "
-                f"(requested={values['requested_row_tile']}, "
-                f"token_tile={values['token_tile']}, device={values['device']})"
-                for name, values in active_projection_tiles.items()
-            )
-            + "\n"
-            f"Profiled block wall time (instrumented): {elapsed:.3f} s\n"
-            f"Peak CUDA allocated during measured pass: {peak_mib:.1f} MiB\n\n"
+            f"Original block tile state: {runtime_tile_state_before}\n"
+            f"Tile state after benchmark: {runtime_tile_state_after_move}\n"
+            "Tested row tiles: 128, 256, 512 (one warm-up and one measured pass each)\n"
+            "ROW-TILE COMPARISON\n"
+            "-------------------\n"
+            f"{tile_benchmark_table}\n\n"
             "MAJOR H3 STAGES (inclusive profiler ranges)\n"
             "-------------------------------------------\n"
             f"{stage_table}\n\n"
-            "TOP CPU OPERATORS (PyTorch profiler)\n"
+            "TOP CPU OPERATORS (128-row baseline)\n"
             "------------------------------------\n"
             f"{cpu_table}\n\n"
-            "TOP CUDA OPERATORS (PyTorch profiler)\n"
+            "TOP CUDA OPERATORS (per row tile)\n"
             "-------------------------------------\n"
             f"{cuda_table}\n\n"
-            "Notes: one actual checkpoint-backed H3 transformer block was run; "
+            "Notes: one actual checkpoint-backed H3 transformer block was benchmarked at each row tile; "
             "the activation values were synthetic, while FL2VA token layout, "
             "checkpoint AdaLN projection, RoPE frequencies, quantized weights, "
             "and the active attention dispatch were real. Stage timings include CPU-side "
             "projection/decode work and CUDA work inside each labelled range. "
-            "The measured time is profiler-instrumented and is not a full-sampler "
-            "speed estimate. "
+            "Each candidate uses identical synthetic activations and real checkpoint weights. "
+            "The measured times are profiler-instrumented and are not full-sampler "
+            "speed estimates. The model block is restored to its original CPU tile setting. "
             "No video was generated."
         )
         log.info("%s", report)
