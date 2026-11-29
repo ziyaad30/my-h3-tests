@@ -18,7 +18,7 @@ from .h3_transformer_ops import CUDA_MIN_ROW_TILE, H3TransformerBlock, read_chec
 log = logging.getLogger("MiniMax H3")
 
 # Increment this identifier for every profiler revision pushed for user testing.
-VERSION_TEST_NUMBER = "H3-VERSION-TEST-2026-11-29-002"
+VERSION_TEST_NUMBER = "H3-VERSION-TEST-2026-11-29-003"
 
 
 class H3PerformanceProfiler:
@@ -43,7 +43,7 @@ class H3PerformanceProfiler:
     RETURN_NAMES = ("report",)
     FUNCTION = "profile"
     CATEGORY = "MiniMax H3/Diagnostics"
-    TITLE = "H3 Projection Tile Benchmark (Single Block)"
+    TITLE = "H3 Projection Tile Repeatability Benchmark (Single Block)"
     OUTPUT_NODE = True
 
     @torch.inference_mode()
@@ -204,10 +204,12 @@ class H3PerformanceProfiler:
             tile_results = []
 
             try:
-                # Compare the known 128-row baseline against larger tiles.
-                # Every candidate gets its own warm-up and measured pass using
-                # the same checkpoint block and identical synthetic inputs.
-                for candidate_tile in (128, 256, 512):
+                # Repeat 128 vs 256 three times each, alternating which tile
+                # goes first in each pair to reduce order and thermal bias.
+                # 512 is excluded because the prior benchmark showed a clear
+                # regression. Each pass gets its own warm-up.
+                candidate_order = (128, 256, 256, 128, 128, 256)
+                for pass_index, candidate_tile in enumerate(candidate_order, start=1):
                     ops_module.CUDA_MIN_ROW_TILE = candidate_tile
                     stream_module.CUDA_MIN_ROW_TILE = candidate_tile
                     block.to(device=device)
@@ -315,6 +317,7 @@ class H3PerformanceProfiler:
                     )
                     tile_results.append({
                         "tile": candidate_tile,
+                        "pass": pass_index,
                         "elapsed": elapsed,
                         "peak_mib": peak_mib,
                         "stages": stage_values,
@@ -348,36 +351,60 @@ class H3PerformanceProfiler:
                 gc.collect()
 
             baseline = next(result for result in tile_results if result["tile"] == 128)
+            grouped_results = {
+                tile: [result for result in tile_results if result["tile"] == tile]
+                for tile in (128, 256)
+            }
+
+            def median_value(results, getter):
+                return float(np.median([getter(result) for result in results]))
+
             summary_lines = [
-                "Row tile | Wall time | GEMM CUDA | Attention CUDA | Host staging CPU | Peak VRAM"
+                "Pass | Row tile | Wall time | GEMM CUDA | Attention CUDA | Host staging CPU | Peak VRAM"
             ]
             for result in tile_results:
                 stages = result["stages"]
                 summary_lines.append(
-                    f"{result['tile']:>8} | "
+                    f"{result['pass']:>4} | {result['tile']:>8} | "
                     f"{result['elapsed']:.3f} s | "
                     f"{stages['H3/Projection GEMM']['cuda_ms']:.2f} ms | "
                     f"{stages['H3/Attention']['cuda_ms']:.2f} ms | "
                     f"{stages['H3/Q3K host staging']['cpu_ms']:.2f} ms | "
                     f"{result['peak_mib']:.1f} MiB"
                 )
-            tile_benchmark_table = "\n".join(summary_lines)
-            stage_table = "\n\n".join(
-                f"ROW TILE {result['tile']}\n{result['stage_table']}"
-                for result in tile_results
+            summary_lines.append("")
+            summary_lines.append("Median across three measured passes per tile:")
+            summary_lines.append(
+                "Row tile | Median wall time | Median GEMM CUDA | Median attention CUDA | "
+                "Median host staging CPU | Median peak VRAM"
             )
-            cuda_table = "\n\n".join(
-                f"ROW TILE {result['tile']}\n{result['cuda_table']}"
-                for result in tile_results
+            for tile, results in grouped_results.items():
+                summary_lines.append(
+                    f"{tile:>8} | "
+                    f"{median_value(results, lambda r: r['elapsed']):.3f} s | "
+                    f"{median_value(results, lambda r: r['stages']['H3/Projection GEMM']['cuda_ms']):.2f} ms | "
+                    f"{median_value(results, lambda r: r['stages']['H3/Attention']['cuda_ms']):.2f} ms | "
+                    f"{median_value(results, lambda r: r['stages']['H3/Q3K host staging']['cpu_ms']):.2f} ms | "
+                    f"{median_value(results, lambda r: r['peak_mib']):.1f} MiB"
+                )
+            tile_benchmark_table = "\\n".join(summary_lines)
+            stage_table = "\\n\\n".join(
+                f"ROW TILE {tile} (first measured pass)\\n{results[0]['stage_table']}"
+                for tile, results in grouped_results.items()
+            )
+            cuda_table = "\\n\\n".join(
+                f"ROW TILE {tile} (first measured pass)\\n{results[0]['cuda_table']}"
+                for tile, results in grouped_results.items()
             )
             cpu_table = baseline["cpu_table"]
-            elapsed = baseline["elapsed"]
-            peak_mib = baseline["peak_mib"]
+            elapsed = median_value(grouped_results[128], lambda r: r["elapsed"])
+            peak_mib = median_value(grouped_results[128], lambda r: r["peak_mib"])
             active_projection_tiles = baseline["active_tiles"]
             runtime_tile_state_after_move = {
-                "block_device": "cpu (restored after each candidate)",
+                "block_device": "cpu (restored after each pass)",
                 "baseline_row_tile": 128,
-                "tested_row_tiles": [128, 256, 512],
+                "tested_row_tiles": [128, 256],
+                "measured_passes_per_tile": 3,
             }
         report = (
             "H3 PROJECTION ROW-TILE BENCHMARK\n"
@@ -388,14 +415,14 @@ class H3PerformanceProfiler:
             f"Layout: text={int(text_tokens):,}, video latent="
             f"{int(latent_t)}x{int(latent_h)}x{int(latent_w)}, "
             f"audio latent={int(audio_t)} steps\n"
-            "Profiler diagnostic build: H3-STREAM-DIAG-2026-11-29-E\n"
+            "Profiler diagnostic build: H3-STREAM-DIAG-2026-11-29-F\n"
             f"Version test number: {VERSION_TEST_NUMBER}\n"
             f"Profiler source: {__file__}\n"
             f"Transformer block class source: {inspect.getsourcefile(H3TransformerBlock)}\n"
             f"Imported CUDA_MIN_ROW_TILE: {int(CUDA_MIN_ROW_TILE)}\n"
             f"Original block tile state: {runtime_tile_state_before}\n"
             f"Tile state after benchmark: {runtime_tile_state_after_move}\n"
-            "Tested row tiles: 128, 256, 512 (one warm-up and one measured pass each)\n"
+            "Tested row tiles: 128, 256 (one warm-up and three measured passes each; alternating order)\n"
             "ROW-TILE COMPARISON\n"
             "-------------------\n"
             f"{tile_benchmark_table}\n\n"
