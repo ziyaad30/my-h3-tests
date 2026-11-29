@@ -156,6 +156,23 @@ class H3PerformanceProfiler:
                 gc.collect()
                 torch.cuda.reset_peak_memory_stats(device)
 
+                # Capture the actual CUDA-side projection settings before the
+                # block is moved back to CPU in the cleanup path below.
+                active_projection_tiles = {
+                    label: {
+                        "row_tile": int(projection.row_tile),
+                        "requested_row_tile": int(projection.requested_row_tile),
+                        "token_tile": int(projection.token_tile),
+                        "device": str(projection.device),
+                    }
+                    for label, projection in (
+                        ("QKV", block.qkv_proj),
+                        ("Output", block.out_proj),
+                        ("MLP FC1", block.fc1),
+                        ("MLP FC2", block.fc2),
+                    )
+                }
+
                 from . import h3_transformer_ops as ops_module
 
                 # Label the four streamed checkpoint projections and the
@@ -283,7 +300,16 @@ class H3PerformanceProfiler:
             f"Layout: text={int(text_tokens):,}, video latent="
             f"{int(latent_t)}x{int(latent_h)}x{int(latent_w)}, "
             f"audio latent={int(audio_t)} steps\n"
-            f"CUDA projection row tile: {block.qkv_proj.row_tile} rows\n"
+            "Profiler diagnostic build: H3-TILE-DIAG-2026-11-29-A\n"
+            f"Profiler source: {__file__}\n"
+            "Active CUDA projection tiles: "
+            + ", ".join(
+                f"{name}={values['row_tile']} rows "
+                f"(requested={values['requested_row_tile']}, "
+                f"token_tile={values['token_tile']}, device={values['device']})"
+                for name, values in active_projection_tiles.items()
+            )
+            + "\n"
             f"Profiled block wall time (instrumented): {elapsed:.3f} s\n"
             f"Peak CUDA allocated during measured pass: {peak_mib:.1f} MiB\n\n"
             "MAJOR H3 STAGES (inclusive profiler ranges)\n"
