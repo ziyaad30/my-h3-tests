@@ -111,7 +111,7 @@ class H3Ref2VALoRADiagnostic:
                 lora=None,
             )
             baseline_output = baseline_block(
-                hidden,
+                hidden.clone(),
                 modulation,
                 adaln_indices,
                 positions,
@@ -140,7 +140,7 @@ class H3Ref2VALoRADiagnostic:
             measured = _MeasuredLoRABlock(block.lora)
             block.lora = measured
             output = block(
-                hidden,
+                hidden.clone(),
                 modulation,
                 adaln_indices,
                 positions,
