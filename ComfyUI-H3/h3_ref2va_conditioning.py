@@ -86,8 +86,44 @@ class H3Ref2VALoRADiagnostic:
             if getattr(ref2va_model, "closed", True) or ref2va_model.gguf is None:
                 raise RuntimeError("Ref2VA model was closed before diagnostic execution.")
 
+            # Use identical synthetic inputs for an unadapted baseline and
+            # the connected LoRA block. This measures the LoRA's net effect
+            # on the actual transformer-block output, not only its projection
+            # adapter tensors.
+            hidden = torch.full((1, 5376), 0.01, dtype=torch.float32)
+            modulation = torch.zeros((1, 6, 5376), dtype=torch.float32)
+            modulation[:, 2, :] = 0.1
+            modulation[:, 5, :] = 0.1
+            adaln_indices = torch.zeros((1,), dtype=torch.long)
+            positions = torch.zeros((1, 3), dtype=torch.float32)
+            inv_freq = read_checkpoint_vector(gguf, "rope.inv_freq")
+
             # CPU execution deliberately avoids competing with the user's
             # 4-GB GPU workload. Projection weights remain streamed from GGUF.
+            baseline_block = H3TransformerBlock(
+                gguf,
+                int(block_index),
+                device="cpu",
+                row_tile=128,
+                token_tile=1,
+                query_chunk=1,
+                key_chunk=1,
+                lora=None,
+            )
+            baseline_output = baseline_block(
+                hidden,
+                modulation,
+                adaln_indices,
+                positions,
+                inv_freq,
+            )
+            if (
+                baseline_output.shape != hidden.shape
+                or not torch.isfinite(baseline_output).all().item()
+            ):
+                raise FloatingPointError("Unadapted Ref2VA block output is invalid.")
+            del baseline_block
+
             block = H3TransformerBlock(
                 gguf,
                 int(block_index),
@@ -103,15 +139,6 @@ class H3Ref2VALoRADiagnostic:
 
             measured = _MeasuredLoRABlock(block.lora)
             block.lora = measured
-
-            hidden = torch.full((1, 5376), 0.01, dtype=torch.float32)
-            modulation = torch.zeros((1, 6, 5376), dtype=torch.float32)
-            modulation[:, 2, :] = 0.1
-            modulation[:, 5, :] = 0.1
-            adaln_indices = torch.zeros((1,), dtype=torch.long)
-            positions = torch.zeros((1, 3), dtype=torch.float32)
-            inv_freq = read_checkpoint_vector(gguf, "rope.inv_freq")
-
             output = block(
                 hidden,
                 modulation,
@@ -119,6 +146,26 @@ class H3Ref2VALoRADiagnostic:
                 positions,
                 inv_freq,
             )
+
+            output_delta = output.float() - baseline_output.float()
+            output_delta_rms = torch.sqrt(output_delta.square().mean()).item()
+            output_delta_max = output_delta.abs().max().item()
+            baseline_output_rms = torch.sqrt(
+                baseline_output.float().square().mean()
+            ).item()
+            output_rms = torch.sqrt(output.float().square().mean()).item()
+            relative_output_delta = (
+                100.0 * output_delta_rms / max(baseline_output_rms, 1e-12)
+            )
+            if (
+                not math.isfinite(output_delta_rms)
+                or not math.isfinite(output_delta_max)
+                or output_delta_rms <= 0.0
+            ):
+                raise FloatingPointError(
+                    "Enabling the connected LoRA did not produce a finite, "
+                    "non-zero change to the transformer-block output."
+                )
 
             expected = {"qkv", "out_proj", "fc1", "fc2"}
             missing = sorted(expected - set(measured.measurements))
@@ -149,6 +196,11 @@ class H3Ref2VALoRADiagnostic:
                 "Execution device: CPU (streamed GGUF projections)",
                 f"Input shape: {tuple(hidden.shape)}",
                 f"Output shape: {tuple(output.shape)}",
+                f"Unadapted output RMS: {baseline_output_rms:.8g}",
+                f"LoRA output RMS: {output_rms:.8g}",
+                f"Net output delta RMS: {output_delta_rms:.8g}",
+                f"Net output delta max_abs: {output_delta_max:.8g}",
+                f"Net output delta / baseline RMS: {relative_output_delta:.6f}%",
                 "",
                 "MEASURED NON-ZERO LORA DELTAS",
                 "-" * 68,
@@ -159,8 +211,9 @@ class H3Ref2VALoRADiagnostic:
             lines.extend([
                 "",
                 "PASS: the connected LoRA was loaded for this Ref2VA block.",
-                "PASS: the real Ref2VA transformer block executed.",
+                "PASS: the real Ref2VA transformer block executed with and without LoRA.",
                 "PASS: QKV, attention output, FC1 and FC2 LoRA deltas were applied and measured.",
+                "PASS: enabling LoRA changed the final output of the same block versus its unadapted baseline.",
                 "Scope: one synthetic token through one transformer block; no full generation.",
             ])
 
