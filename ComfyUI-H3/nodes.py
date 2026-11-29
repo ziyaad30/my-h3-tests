@@ -10,6 +10,7 @@ from .h3_sampler_prototype import H3Sampler_prototype
 from .h3_sampler_res_multistep_latent import H3SamplerResMultistepLatent
 from .h3_size import H3Size
 from .h3_text_encoder import H3Conditioning
+from .h3_performance_profiler import H3PerformanceProfiler
 from .h3_video_vae_beta import H3VideoVAEDecodeTiled
 from .h3_video_vae_encode_native import H3VideoVAEEncodeNative
 
@@ -26,6 +27,7 @@ NODE_CLASS_MAPPINGS = {
     "H3VideoVAEEncodeNative": H3VideoVAEEncodeNative,
     "H3Size": H3Size,
     "H3SecondsToFrames": H3SecondsToFrames,
+    "H3PerformanceProfiler": H3PerformanceProfiler,
 }
 
 NODE_DISPLAY_NAME_MAPPINGS = {
@@ -41,4 +43,5 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     "H3VideoVAEEncodeNative": "Native VAE Encode - H3",
     "H3Size": "MiniMax H3 Size",
     "H3SecondsToFrames": "H3 Seconds to Frames",
+    "H3PerformanceProfiler": "H3 Performance Profiler (Single Block)",
 }
