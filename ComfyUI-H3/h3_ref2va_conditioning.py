@@ -229,7 +229,7 @@ class H3Ref2VAImageReferenceEncode:
             "latent_w": width // 16,
             "latent": latent,
         }
-        report = "\\n".join([
+        report = "\n".join([
             "MINIMAX H3 REF2VA IMAGE REFERENCE ENCODE",
             "=" * 64,
             f"Input image: {width} x {height} (used unchanged)",
