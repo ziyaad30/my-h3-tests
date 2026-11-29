@@ -18,7 +18,7 @@ from .h3_transformer_ops import CUDA_MIN_ROW_TILE, H3TransformerBlock, read_chec
 log = logging.getLogger("MiniMax H3")
 
 # Increment this identifier for every profiler revision pushed for user testing.
-VERSION_TEST_NUMBER = "H3-VERSION-TEST-2026-11-29-005"
+VERSION_TEST_NUMBER = "H3-VERSION-TEST-2026-11-29-006"
 
 
 class H3PerformanceProfiler:
@@ -204,11 +204,11 @@ class H3PerformanceProfiler:
             tile_results = []
 
             try:
-                # Compare 128, 192, and 256 across five measured passes each.
-                # Rotate candidate order to reduce order and thermal bias.
-                # 512 remains excluded because prior testing showed a clear
-                # regression. Each pass gets its own warm-up.
-                candidate_order = (128, 192, 256, 192, 256, 128, 256, 128, 192, 256, 192, 128, 128, 256, 192)
+                # Recheck the selected 256-row runtime default against 128.
+                # Five measured passes per tile, alternating order; each pass
+                # receives its own warm-up. Tile 192 is excluded after its
+                # repeatable GEMM regression in the preceding diagnostic.
+                candidate_order = (256, 128, 128, 256, 256, 128, 128, 256, 256, 128)
                 for pass_index, candidate_tile in enumerate(candidate_order, start=1):
                     ops_module.CUDA_MIN_ROW_TILE = candidate_tile
                     stream_module.CUDA_MIN_ROW_TILE = candidate_tile
@@ -351,7 +351,7 @@ class H3PerformanceProfiler:
                 gc.collect()
 
             baseline = next(result for result in tile_results if result["tile"] == 128)
-            candidate_tiles = (128, 192, 256)
+            candidate_tiles = (128, 256)
             grouped_results = {
                 tile: [result for result in tile_results if result["tile"] == tile]
                 for tile in candidate_tiles
@@ -403,7 +403,7 @@ class H3PerformanceProfiler:
             active_projection_tiles = baseline["active_tiles"]
             runtime_tile_state_after_move = {
                 "block_device": "cpu (restored after each pass)",
-                "baseline_row_tile": 128,
+                "baseline_row_tile": 256,
                 "tested_row_tiles": list(candidate_tiles),
                 "measured_passes_per_tile": 5,
             }
@@ -416,14 +416,14 @@ class H3PerformanceProfiler:
             f"Layout: text={int(text_tokens):,}, video latent="
             f"{int(latent_t)}x{int(latent_h)}x{int(latent_w)}, "
             f"audio latent={int(audio_t)} steps\n"
-            "Profiler diagnostic build: H3-STREAM-DIAG-2026-11-29-H\n"
+            "Profiler diagnostic build: H3-STREAM-DIAG-2026-11-29-I\n"
             f"Version test number: {VERSION_TEST_NUMBER}\n"
             f"Profiler source: {__file__}\n"
             f"Transformer block class source: {inspect.getsourcefile(H3TransformerBlock)}\n"
             f"Imported CUDA_MIN_ROW_TILE: {int(CUDA_MIN_ROW_TILE)}\n"
             f"Original block tile state: {runtime_tile_state_before}\n"
             f"Tile state after benchmark: {runtime_tile_state_after_move}\n"
-            "Tested row tiles: 128, 192, 256 (one warm-up and five measured passes each; rotated order)\n"
+            "Tested row tiles: 128, 256 (one warm-up and five measured passes each; alternating order)\n"
             "ROW-TILE COMPARISON\n"
             "-------------------\n"
             f"{tile_benchmark_table}\n\n"
