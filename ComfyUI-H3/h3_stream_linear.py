@@ -1090,9 +1090,18 @@ class TiledGGUFLinear(torch.nn.Module):
                             raw, rows, self.input_width, self.device
                         )
                     else:
-                        weight = _decode_q3k_torch(
-                            raw, rows, self.input_width, self.device
-                        )
+                        if os.environ.get("H3_TRITON_Q3K_DECODE", "0") == "1":
+                            try:
+                                from .h3_triton_q3k import decode_q3k_triton
+                            except ImportError:
+                                from h3_triton_q3k import decode_q3k_triton
+                            weight = decode_q3k_triton(
+                                raw, rows, self.input_width, self.device
+                            )
+                        else:
+                            weight = _decode_q3k_torch(
+                                raw, rows, self.input_width, self.device
+                            )
                     vram_weight_bytes = weight.numel() * weight.element_size()
                     self.gguf.memory_stats.add_vram(vram_weight_bytes)
 
