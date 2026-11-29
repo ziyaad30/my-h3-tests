@@ -37,8 +37,8 @@ FRAME_PER_TOKEN = (1, 4, 4, 4, 4)
 FRAME_RESCALE = 5.0 / 3.0
 PATCH_SIZE = (1, 2, 2)
 
-# Conservative settings for the GTX 1650 4 GB.
-CUDA_ROW_TILE = 128
+# Moderate CUDA projection tiles for the GTX 1650 4 GB.
+CUDA_ROW_TILE = 512
 CPU_ROW_TILE = 128
 TOKEN_TILE = 2
 QUERY_CHUNK = 16
