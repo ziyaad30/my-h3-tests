@@ -5,6 +5,7 @@ from .h3_lora import H3LoRALoader
 from .h3_lora_stack import H3LoRAStackNode
 from .h3_model_loader import H3ModelLoader
 from .h3_ref2va_model_loader import H3Ref2VAModelLoader
+from .h3_ref2va_conditioning import H3Ref2VAImageReferenceEncode
 from .h3_model_loader_prototype import H3ModelLoader_prototype
 from .h3_lora_prototype import H3LoRALoader_prototype
 from .h3_sampler_prototype import H3Sampler_prototype
@@ -19,6 +20,7 @@ NODE_CLASS_MAPPINGS = {
     "H3Conditioning": H3Conditioning,
     "H3ModelLoader": H3ModelLoader,
     "H3Ref2VAModelLoader": H3Ref2VAModelLoader,
+    "H3Ref2VAImageReferenceEncode": H3Ref2VAImageReferenceEncode,
     "H3ModelLoader_prototype": H3ModelLoader_prototype,
     "H3LoRALoader_prototype": H3LoRALoader_prototype,
     "H3Sampler_prototype": H3Sampler_prototype,
@@ -36,6 +38,7 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     "H3Conditioning": "H3 Conditioning",
     "H3ModelLoader": "H3 Model Loader",
     "H3Ref2VAModelLoader": "H3 Ref2VA Model Loader (Inventory)",
+    "H3Ref2VAImageReferenceEncode": "H3 Ref2VA Image Reference Encode (Diagnostic)",
     "H3ModelLoader_prototype": "H3 Model Loader_prototype",
     "H3LoRALoader_prototype": "H3 LoRA Loader_prototype",
     "H3Sampler_prototype": "H3 Sampler_prototype",
