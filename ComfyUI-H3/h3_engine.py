@@ -2,6 +2,7 @@
 from __future__ import annotations
 import ctypes
 import gc
+import logging
 import math
 import time
 import numpy as np
@@ -14,6 +15,8 @@ from .h3_transformer_ops import (
 )
 from .h3_scheduler import H3FlowScheduler
 from .h3_lora import H3TurboLoRA
+
+log = logging.getLogger("MiniMax H3")
 
 # Verified H3 architecture constants
 # ---------------------------------------------------------------------------
@@ -48,26 +51,31 @@ def require(condition: bool, message: str) -> None:
 
 
 def print_stats(name: str, tensor: torch.Tensor) -> None:
+    if not log.isEnabledFor(logging.DEBUG):
+        return
     value = tensor.detach().float()
     require(bool(torch.isfinite(value).all().item()), f"{name} contains NaN/Inf")
-    print(
-        f"{name:<24} shape={tuple(value.shape)!s:<25} "
-        f"min={value.min().item(): .5f} max={value.max().item(): .5f} "
-        f"mean={value.mean().item(): .5f} std={value.std().item(): .5f}",
-        flush=True,
+    log.debug(
+        "%s shape=%s min=%.5f max=%.5f mean=%.5f std=%.5f",
+        name, tuple(value.shape), value.min().item(), value.max().item(),
+        value.mean().item(), value.std().item(),
     )
 
 
 def report_cuda_memory(label: str) -> None:
-    if not torch.cuda.is_available():
+    if not torch.cuda.is_available() or not log.isEnabledFor(logging.DEBUG):
         return
     torch.cuda.synchronize()
     mib = 1024.0 * 1024.0
-    print(f"\n{label}")
-    print(f"CUDA allocated: {torch.cuda.memory_allocated() / mib:.2f} MiB")
-    print(f"CUDA reserved:  {torch.cuda.memory_reserved() / mib:.2f} MiB")
-    print(f"CUDA peak alloc:{torch.cuda.max_memory_allocated() / mib:.2f} MiB")
-    print(f"CUDA peak reserv:{torch.cuda.max_memory_reserved() / mib:.2f} MiB")
+    log.debug(
+        "%s | CUDA allocated=%.2f MiB reserved=%.2f MiB "
+        "peak_alloc=%.2f MiB peak_reserved=%.2f MiB",
+        label,
+        torch.cuda.memory_allocated() / mib,
+        torch.cuda.memory_reserved() / mib,
+        torch.cuda.max_memory_allocated() / mib,
+        torch.cuda.max_memory_reserved() / mib,
+    )
 
 def trim_process_working_set() -> None:
     """Ask Windows to remove pageable pages from this process's working set."""
@@ -97,9 +105,11 @@ def trim_process_working_set() -> None:
 
 def report_system_memory(label: str) -> None:
     """Report Windows physical RAM and this process's resident working set."""
-    print(f"\n========== SYSTEM RAM: {label} ==========", flush=True)
+    if not log.isEnabledFor(logging.DEBUG):
+        return
+    log.debug("SYSTEM RAM: %s", label)
     if __import__("os").name != "nt":
-        print("Windows RAM counters unavailable on this platform.", flush=True)
+        log.debug("Windows RAM counters unavailable on this platform.")
         return
 
     class MEMORYSTATUSEX(ctypes.Structure):
@@ -133,14 +143,14 @@ def report_system_memory(label: str) -> None:
     status = MEMORYSTATUSEX()
     status.dwLength = ctypes.sizeof(MEMORYSTATUSEX)
     if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
-        print("GlobalMemoryStatusEx failed.", flush=True)
+        log.debug("GlobalMemoryStatusEx failed.")
         return
 
-    print(
-        f"Physical RAM: {status.ullAvailPhys / mib:.0f} MiB available / "
-        f"{status.ullTotalPhys / mib:.0f} MiB total "
-        f"({status.dwMemoryLoad}% in use)",
-        flush=True,
+    log.debug(
+        "Physical RAM: %.0f MiB available / %.0f MiB total (%d%% in use)",
+        status.ullAvailPhys / mib,
+        status.ullTotalPhys / mib,
+        status.dwMemoryLoad,
     )
     from ctypes import wintypes
 
@@ -169,23 +179,22 @@ def report_system_memory(label: str) -> None:
         process, ctypes.byref(counters), counters.cb
     )
     if ok:
-        print(
-            f"Process working set: {counters.WorkingSetSize / mib:.0f} MiB "
-            f"(peak {counters.PeakWorkingSetSize / mib:.0f} MiB)",
-            flush=True,
+        log.debug(
+            "Process working set: %.0f MiB (peak %.0f MiB)",
+            counters.WorkingSetSize / mib,
+            counters.PeakWorkingSetSize / mib,
         )
-        print(
-            f"Process pagefile usage: {counters.PagefileUsage / mib:.0f} MiB "
-            f"(peak {counters.PeakPagefileUsage / mib:.0f} MiB)",
-            flush=True,
+        log.debug(
+            "Process pagefile usage: %.0f MiB (peak %.0f MiB)",
+            counters.PagefileUsage / mib,
+            counters.PeakPagefileUsage / mib,
         )
     else:
         error_code = ctypes.get_last_error()
-        print(
-            "GetProcessMemoryInfo failed; Windows error:",
+        log.debug(
+            "GetProcessMemoryInfo failed; Windows error %s: %s",
             error_code,
             ctypes.FormatError(error_code).strip(),
-            flush=True,
         )
 
 
@@ -471,18 +480,18 @@ def validate_checkpoint(gguf: GGUF) -> None:
         if gguf.tensors[name].ggml_type == TYPE_Q3_K
     ]
     if q3k_core:
-        print(
-            f"[H3 checkpoint] {len(q3k_core)}/{len(core_matrix_names)} core block matrices use Q3_K.",
-            flush=True,
+        log.info(
+            "H3 checkpoint: %d/%d core block matrices use Q3_K.",
+            len(q3k_core), len(core_matrix_names),
         )
 
     inv_freq = read_checkpoint_vector(gguf, "rope.inv_freq")
     require(tuple(inv_freq.shape) == (16,),
             f"Expected rope.inv_freq shape (16,), got {tuple(inv_freq.shape)}")
 
-    print(
-        f"Checkpoint preflight passed: {len(gguf.tensors):,} tensors, "
-        f"{NUM_BLOCKS} transformer blocks."
+    log.info(
+        "Checkpoint preflight passed: %s tensors, %d transformer blocks.",
+        f"{len(gguf.tensors):,}", NUM_BLOCKS,
     )
 
 
@@ -528,10 +537,9 @@ class H3InferenceEngine:
                 f"RAM trim interval must be between 1 and {NUM_BLOCKS} blocks."
             )
         if self.trim_working_set:
-            print(
-                "[H3 RAM Trim] Enabled: request Windows working-set trimming "
-                f"every {self.trim_interval_blocks} transformer blocks.",
-                flush=True,
+            log.info(
+                "H3 RAM Trim enabled: Windows working-set trim every %d transformer blocks.",
+                self.trim_interval_blocks,
             )
         # Do not preload all 50 adapters: only the active block's factors are
         # moved to the execution device, then released before the next block.
@@ -566,7 +574,7 @@ class H3InferenceEngine:
             gguf, row_tile=CPU_ROW_TILE, token_tile=TOKEN_TILE
         )
 
-        print("\nProjecting Qwen conditioning through H3 condition_proj...")
+        log.debug("Projecting Qwen conditioning through H3 condition_proj.")
         condition_projection = TiledGGUFLinear(
             gguf,
             "condition_proj.weight",
@@ -579,7 +587,7 @@ class H3InferenceEngine:
         del condition_projection, condition_bias
         self._stats("Condition projection", text)
 
-        print("\nRunning the two checkpoint token-refiner blocks...")
+        log.debug("Running the two checkpoint token-refiner blocks.")
         for refiner_index in range(2):
             refiner = H3TokenRefiner(
                 gguf,
@@ -590,7 +598,7 @@ class H3InferenceEngine:
             )
             text = refiner(text)
             del refiner
-            print(f"Token refiner {refiner_index + 1}/2 complete", flush=True)
+            log.debug("Token refiner %d/2 complete", refiner_index + 1)
 
         final_refiner_norm = read_checkpoint_vector(
             gguf, "token_refiner.final_norm.weight"
@@ -623,10 +631,9 @@ class H3InferenceEngine:
             require(embedded.shape[0] == end - start,
                     "Keyframe embedding row count does not match packed layout")
             self.keyframe_embeds.append(embedded.contiguous())
-            print(
-                f"Keyframe {index + 1}/{len(keyframes)} projected: "
-                f"{tuple(embedded.shape)}",
-                flush=True,
+            log.debug(
+                "Keyframe %d/%d projected: %s",
+                index + 1, len(keyframes), tuple(embedded.shape),
             )
             del rows, noise, embedded
 
@@ -635,13 +642,11 @@ class H3InferenceEngine:
         self.latent_w = latent_w
         self.audio_t = audio_t
 
-        print("\nPacked FL2VA layout")
-        for start, end, kind in self.layout["segments"]:
-            print(f"  {kind:<6} [{start:>6}, {end:>6})  rows={end-start}")
-        print("  total sequence rows:", self.layout["seq_len"])
+        log.debug("Packed FL2VA layout: %s", self.layout["segments"])
+        log.debug("Packed FL2VA total sequence rows: %d", self.layout["seq_len"])
 
     def _stats(self, name: str, tensor: torch.Tensor) -> None:
-        if self.print_tensor_stats:
+        if self.print_tensor_stats and log.isEnabledFor(logging.DEBUG):
             print_stats(name, tensor)
 
     def _build_timestep_indices(
@@ -776,11 +781,9 @@ class H3InferenceEngine:
             final_timestep_indices,
         ) = self._build_timestep_indices(sigma_video, sigma_audio)
 
-        print(
-            f"\nStep {step_index}/{total_steps} | "
-            f"sigma_v={sigma_video:.7f} | sigma_a={sigma_audio:.7f} | "
-            f"sequence={hidden.shape[0]}",
-            flush=True,
+        log.info(
+            "Denoising evaluation %d/%d | sigma_v=%.7f sigma_a=%.7f | sequence=%d",
+            step_index, total_steps, sigma_video, sigma_audio, hidden.shape[0],
         )
 
         start_time = time.perf_counter()
@@ -853,10 +856,9 @@ class H3InferenceEngine:
                 )
 
             if self.print_block_progress and (block_index == 0 or (block_index + 1) % 5 == 0):
-                print(
-                    f"Step {step_index}/{total_steps} | "
-                    f"Block {block_index + 1}/{NUM_BLOCKS}",
-                    flush=True,
+                log.debug(
+                    "Denoising evaluation %d/%d | transformer block %d/%d",
+                    step_index, total_steps, block_index + 1, NUM_BLOCKS,
                 )
 
             if block_index in (0, 1, 5, 18, 49):
@@ -882,18 +884,16 @@ class H3InferenceEngine:
             if trim_now:
                 try:
                     trim_process_working_set()
-                    print(
-                        "[H3 RAM Trim] Windows working-set trim requested "
-                        f"after block {completed_in_step}/{NUM_BLOCKS}. "
-                        "Windows may retain file-backed pages in its system cache.",
-                        flush=True,
+                    log.debug(
+                        "H3 RAM Trim requested after block %d/%d; Windows may retain "
+                        "file-backed pages in its system cache.",
+                        completed_in_step, NUM_BLOCKS,
                     )
                 except OSError as exc:
                     self.trim_working_set = False
-                    print(
-                        "[H3 RAM Trim] Request failed; disabling further trims: "
-                        f"{exc}",
-                        flush=True,
+                    log.warning(
+                        "H3 RAM Trim request failed; disabling further trims: %s",
+                        exc,
                     )
 
             if self.print_memory_stats and (report_memory or trim_now):
@@ -906,7 +906,10 @@ class H3InferenceEngine:
 
         transformer_elapsed = time.perf_counter() - start_time
         if self.print_block_progress:
-            print(f"50-block transformer elapsed: {transformer_elapsed:.2f}s")
+            log.debug(
+                "50-block transformer evaluation %d/%d elapsed: %.2fs",
+                step_index, total_steps, transformer_elapsed,
+            )
 
         # The final layer is applied only to the target audio+video rows.
         # The packed target order is audio first, video second.
@@ -1065,19 +1068,16 @@ def sample(
     video_latent = torch.randn((1, 24, latent_t, latent_h, latent_w), generator=generator, dtype=torch.float32, device="cpu")
     audio_latent = torch.randn((1, 32, 2, audio_t), generator=generator, dtype=torch.float32, device="cpu")
 
-    print("\n========== JOINT H3 FL2VA DENOISING ==========")
-    print("Sampler:", sampler)
-    print("Video latent:", tuple(video_latent.shape))
-    print("Audio latent:", tuple(audio_latent.shape))
-    print("Evaluations:", steps)
-    print("Transformer blocks per evaluation:", NUM_BLOCKS)
-    print("Total transformer block executions:", steps * NUM_BLOCKS)
-    print("Video shift:", video_shift)
-    print("Audio shift:", audio_shift)
-    print("Seed:", seed)
+    log.info(
+        "Starting joint H3 FL2VA denoising | sampler=%s | video_latent=%s | "
+        "audio_latent=%s | evaluations=%d | transformer_blocks=%d | "
+        "total_block_executions=%d | video_shift=%g | audio_shift=%g | seed=%d",
+        sampler, tuple(video_latent.shape), tuple(audio_latent.shape), steps,
+        NUM_BLOCKS, steps * NUM_BLOCKS, video_shift, audio_shift, seed,
+    )
     if sampler == "res_multistep":
-        print("Video sigma grid:", video_sigmas.tolist())
-        print("Audio sigma grid:", audio_sigmas.tolist())
+        log.debug("Video sigma grid: %s", video_sigmas.tolist())
+        log.debug("Audio sigma grid: %s", audio_sigmas.tolist())
     if print_tensor_stats:
         print_stats("Initial video noise", video_latent)
         print_stats("Initial audio noise", audio_latent)
@@ -1095,10 +1095,10 @@ def sample(
     require(audio_roundtrip_error == 0.0,
             f"Audio pack round-trip failed: max error {audio_roundtrip_error}")
     if print_sampler_diagnostics:
-        print(
-            "[H3 diagnostics] Video patchify/unpatchify and audio pack/unpack: PASS "
-            f"(max errors {video_roundtrip_error:g}, {audio_roundtrip_error:g})",
-            flush=True,
+        log.debug(
+            "H3 diagnostics: video patchify/unpatchify and audio pack/unpack passed "
+            "(max errors %.3g, %.3g)",
+            video_roundtrip_error, audio_roundtrip_error,
         )
     require(bool(torch.all(video_sigmas[:-1] > video_sigmas[1:]).item()),
             "Video sigma schedule is not strictly descending")
@@ -1119,7 +1119,7 @@ def sample(
         mapped_audio_sigma = time_shift_sigma(sigma_video, video_shift, audio_shift)
         require(abs(float(mapped_audio_sigma) - sigma_audio) < 1e-6,
                 "Video/audio sigma schedules do not match the H3 mapping")
-        print(f"\n========== DENOISING STEP {index + 1}/{steps} ==========", flush=True)
+        log.debug("Starting denoising evaluation %d/%d", index + 1, steps)
         video_prediction, audio_prediction = engine.forward(
             video_latent=video_latent,
             audio_latent=audio_latent,
@@ -1131,11 +1131,10 @@ def sample(
         )
 
         if print_sampler_diagnostics:
-            print(
-                "[H3 diagnostics] Prediction/latent std ratio: "
-                f"video={video_prediction.float().std().item() / max(video_latent.float().std().item(), 1e-12):.5f}, "
-                f"audio={audio_prediction.float().std().item() / max(audio_latent.float().std().item(), 1e-12):.5f}",
-                flush=True,
+            log.debug(
+                "H3 diagnostics: prediction/latent std ratio video=%.5f audio=%.5f",
+                video_prediction.float().std().item() / max(video_latent.float().std().item(), 1e-12),
+                audio_prediction.float().std().item() / max(audio_latent.float().std().item(), 1e-12),
             )
 
         if sampler == "euler":
@@ -1179,5 +1178,5 @@ def sample(
         gc.collect()
 
     elapsed = time.perf_counter() - start_time
-    print(f"\nJoint denoising elapsed: {elapsed:.2f}s")
+    log.info("Joint audio/video denoising completed in %.2fs.", elapsed)
     return video_latent, audio_latent, elapsed, None, None
