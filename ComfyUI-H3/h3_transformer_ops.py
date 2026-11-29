@@ -524,11 +524,14 @@ class H3TransformerBlock(torch.nn.Module):
         self.device = self.norm1_weight.device
         for projection in (self.qkv_proj, self.out_proj, self.fc1, self.fc2):
             projection.device = self.device
-            projection.row_tile = (
-                max(projection.requested_row_tile, CUDA_MIN_ROW_TILE)
-                if self.device.type == "cuda"
-                else projection.requested_row_tile
-            )
+            if self.device.type == "cuda":
+                # This block graph may have been constructed before the
+                # configured CUDA tile changed. Enforce the active runtime
+                # setting on every device application, including cached blocks.
+                projection.requested_row_tile = CUDA_MIN_ROW_TILE
+                projection.row_tile = CUDA_MIN_ROW_TILE
+            else:
+                projection.row_tile = projection.requested_row_tile
         return result
 
     def _linear(self, tensor_name):
