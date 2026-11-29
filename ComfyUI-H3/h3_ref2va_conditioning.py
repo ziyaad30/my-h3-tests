@@ -139,50 +139,107 @@ class H3Ref2VALoRADiagnostic:
 
             measured = _MeasuredLoRABlock(block.lora)
             block.lora = measured
-            output = block(
-                hidden.clone(),
-                modulation.clone(),
-                adaln_indices.clone(),
-                positions.clone(),
-                inv_freq.clone(),
-            )
-
-            output_delta = output.float() - baseline_output.float()
-            output_delta_rms = torch.sqrt(output_delta.square().mean()).item()
-            output_delta_max = output_delta.abs().max().item()
-            baseline_output_rms = torch.sqrt(
-                baseline_output.float().square().mean()
-            ).item()
-            output_rms = torch.sqrt(output.float().square().mean()).item()
-            relative_output_delta = (
-                100.0 * output_delta_rms / max(baseline_output_rms, 1e-12)
-            )
-            if (
-                not math.isfinite(output_delta_rms)
-                or not math.isfinite(output_delta_max)
-                or output_delta_rms <= 0.0
-            ):
-                raise FloatingPointError(
-                    "Enabling the connected LoRA did not produce a finite, "
-                    "non-zero change to the transformer-block output."
+            connected_strength = float(getattr(lora, "strength", 1.0))
+            if not math.isfinite(connected_strength) or connected_strength <= 0.0:
+                raise ValueError(
+                    "The connected LoRA strength must be greater than zero "
+                    "for a meaningful gain sweep."
                 )
 
-            expected = {"qkv", "out_proj", "fc1", "fc2"}
-            missing = sorted(expected - set(measured.measurements))
-            if missing:
-                raise RuntimeError(
-                    "Transformer execution did not exercise LoRA targets: "
-                    + ", ".join(missing)
+            # Sweep relative to the connected loader strength. Reuse the
+            # already-loaded factors and scale their contribution linearly;
+            # no repeated safetensors reads or extra model copies are needed.
+            sweep = (0.5, 1.0, 1.5, 2.0)
+            base_scales = dict(block.lora.adapter.scales)
+            sweep_results = []
+            output = None
+            for multiplier in sweep:
+                effective_strength = connected_strength * multiplier
+                block.lora.adapter.scales = {
+                    name: value * multiplier
+                    for name, value in base_scales.items()
+                }
+                measured.measurements.clear()
+                current_output = block(
+                    hidden.clone(),
+                    modulation.clone(),
+                    adaln_indices.clone(),
+                    positions.clone(),
+                    inv_freq.clone(),
                 )
-            inactive = [
-                name for name, (rms, _) in measured.measurements.items()
-                if rms <= 0.0
-            ]
-            if inactive:
-                raise RuntimeError(
-                    "LoRA produced zero measured deltas for: "
-                    + ", ".join(inactive)
+                if (
+                    current_output.shape != hidden.shape
+                    or not torch.isfinite(current_output).all().item()
+                ):
+                    raise FloatingPointError(
+                        f"Ref2VA block output is invalid at LoRA strength "
+                        f"{effective_strength:g}."
+                    )
+
+                output_delta = current_output.float() - baseline_output.float()
+                delta_rms = torch.sqrt(output_delta.square().mean()).item()
+                delta_max = output_delta.abs().max().item()
+                baseline_rms = torch.sqrt(
+                    baseline_output.float().square().mean()
+                ).item()
+                current_rms = torch.sqrt(
+                    current_output.float().square().mean()
+                ).item()
+                relative_delta = (
+                    100.0 * delta_rms / max(baseline_rms, 1e-12)
                 )
+                if (
+                    not math.isfinite(delta_rms)
+                    or not math.isfinite(delta_max)
+                    or delta_rms <= 0.0
+                ):
+                    raise FloatingPointError(
+                        f"LoRA strength {effective_strength:g} produced no "
+                        "finite, non-zero final block-output change."
+                    )
+
+                expected = {"qkv", "out_proj", "fc1", "fc2"}
+                missing = sorted(expected - set(measured.measurements))
+                if missing:
+                    raise RuntimeError(
+                        f"Transformer execution at strength {effective_strength:g} "
+                        "did not exercise LoRA targets: " + ", ".join(missing)
+                    )
+                inactive = [
+                    name for name, (rms, _) in measured.measurements.items()
+                    if rms <= 0.0
+                ]
+                if inactive:
+                    raise RuntimeError(
+                        f"LoRA produced zero adapter deltas at strength "
+                        f"{effective_strength:g}: " + ", ".join(inactive)
+                    )
+
+                sweep_results.append({
+                    "multiplier": multiplier,
+                    "strength": effective_strength,
+                    "output": current_output,
+                    "output_rms": current_rms,
+                    "delta_rms": delta_rms,
+                    "delta_max": delta_max,
+                    "relative_delta": relative_delta,
+                    "measurements": dict(measured.measurements),
+                })
+                output = current_output
+
+            # Restore the exact scale of the connected loader after the sweep.
+            block.lora.adapter.scales = base_scales
+            selected = next(
+                result for result in sweep_results
+                if math.isclose(result["multiplier"], 1.0)
+            )
+            output = selected["output"]
+            output_rms = selected["output_rms"]
+            output_delta_rms = selected["delta_rms"]
+            output_delta_max = selected["delta_max"]
+            relative_output_delta = selected["relative_delta"]
+            measured.measurements = selected["measurements"]
+
             if output.shape != hidden.shape or not torch.isfinite(output).all().item():
                 raise FloatingPointError("Ref2VA block output is invalid.")
 
@@ -197,10 +254,25 @@ class H3Ref2VALoRADiagnostic:
                 f"Input shape: {tuple(hidden.shape)}",
                 f"Output shape: {tuple(output.shape)}",
                 f"Unadapted output RMS: {baseline_output_rms:.8g}",
-                f"LoRA output RMS: {output_rms:.8g}",
-                f"Net output delta RMS: {output_delta_rms:.8g}",
-                f"Net output delta max_abs: {output_delta_max:.8g}",
-                f"Net output delta / baseline RMS: {relative_output_delta:.6f}%",
+                "",
+                "LORA STRENGTH SWEEP (same block and identical inputs)",
+                "-" * 68,
+                *[
+                    (
+                        f"strength={item['strength']:.4g} "
+                        f"({item['multiplier']:.2f}x connected): "
+                        f"output_RMS={item['output_rms']:.8g} | "
+                        f"delta_RMS={item['delta_rms']:.8g} | "
+                        f"delta_max_abs={item['delta_max']:.8g} | "
+                        f"delta_vs_baseline={item['relative_delta']:.6f}%"
+                    )
+                    for item in sweep_results
+                ],
+                "",
+                f"Connected-strength output RMS: {output_rms:.8g}",
+                f"Connected-strength net output delta RMS: {output_delta_rms:.8g}",
+                f"Connected-strength net output delta max_abs: {output_delta_max:.8g}",
+                f"Connected-strength net output delta / baseline RMS: {relative_output_delta:.6f}%",
                 "",
                 "MEASURED NON-ZERO LORA DELTAS",
                 "-" * 68,
@@ -213,7 +285,8 @@ class H3Ref2VALoRADiagnostic:
                 "PASS: the connected LoRA was loaded for this Ref2VA block.",
                 "PASS: the real Ref2VA transformer block executed with and without LoRA.",
                 "PASS: QKV, attention output, FC1 and FC2 LoRA deltas were applied and measured.",
-                "PASS: enabling LoRA changed the final output of the same block versus its unadapted baseline.",
+                "PASS: all four non-zero strengths changed the final block output versus the unadapted baseline.",
+                "PASS: LoRA gain was measured at 0.5x, 1.0x, 1.5x and 2.0x the connected strength.",
                 "Scope: one synthetic token through one transformer block; no full generation.",
             ])
 
