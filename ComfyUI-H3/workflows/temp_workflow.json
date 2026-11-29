@@ -1,0 +1,158 @@
+{
+  "last_node_id": 2,
+  "last_link_id": 1,
+  "nodes": [
+    {
+      "id": 1,
+      "type": "H3ModelLoader_prototype",
+      "pos": [
+        80,
+        150
+      ],
+      "size": [
+        330,
+        90
+      ],
+      "flags": {},
+      "order": 0,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "links": [
+            1
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "H3ModelLoader_prototype"
+      },
+      "widgets_values": [
+        "minimax_h3_fl2va_pruned-Q3_K.gguf"
+      ]
+    },
+    {
+      "id": 2,
+      "type": "H3PerformanceProfiler",
+      "pos": [
+        490,
+        150
+      ],
+      "size": [
+        360,
+        330
+      ],
+      "flags": {},
+      "order": 1,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 1
+        },
+        {
+          "name": "text_tokens",
+          "type": "INT",
+          "widget": {
+            "name": "text_tokens"
+          },
+          "link": null
+        },
+        {
+          "name": "latent_t",
+          "type": "INT",
+          "widget": {
+            "name": "latent_t"
+          },
+          "link": null
+        },
+        {
+          "name": "latent_h",
+          "type": "INT",
+          "widget": {
+            "name": "latent_h"
+          },
+          "link": null
+        },
+        {
+          "name": "latent_w",
+          "type": "INT",
+          "widget": {
+            "name": "latent_w"
+          },
+          "link": null
+        },
+        {
+          "name": "audio_t",
+          "type": "INT",
+          "widget": {
+            "name": "audio_t"
+          },
+          "link": null
+        },
+        {
+          "name": "block_index",
+          "type": "INT",
+          "widget": {
+            "name": "block_index"
+          },
+          "link": null
+        },
+        {
+          "name": "seed",
+          "type": "INT",
+          "widget": {
+            "name": "seed"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "report",
+          "type": "STRING",
+          "links": null,
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "H3PerformanceProfiler"
+      },
+      "widgets_values": [
+        151,
+        22,
+        16,
+        28,
+        122,
+        0,
+        42
+      ]
+    }
+  ],
+  "links": [
+    [
+      1,
+      1,
+      0,
+      2,
+      0,
+      "MODEL"
+    ]
+  ],
+  "groups": [],
+  "config": {},
+  "extra": {
+    "ds": {
+      "scale": 1,
+      "offset": [
+        0,
+        0
+      ]
+    }
+  },
+  "version": 0.4
+}
