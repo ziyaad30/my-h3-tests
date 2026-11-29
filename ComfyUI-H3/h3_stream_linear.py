@@ -1101,11 +1101,7 @@ class TiledGGUFLinear(torch.nn.Module):
                             raw, rows, self.input_width, self.device
                         )
                     else:
-                        global (
-                            _TRITON_Q3K_PARITY_CHECKED,
-                            _TRITON_Q3K_DISABLED,
-                            _TRITON_Q3K_ATTEMPT_LOGGED,
-                        )
+                        global _TRITON_Q3K_PARITY_CHECKED, _TRITON_Q3K_DISABLED, _TRITON_Q3K_ATTEMPT_LOGGED
                         use_triton_q3k = (
                             os.environ.get("H3_TRITON_Q3K_DECODE", "0") == "1"
                             and not _TRITON_Q3K_DISABLED
