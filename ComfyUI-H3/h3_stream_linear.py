@@ -65,8 +65,9 @@ Q2K_BLOCK_BYTES = 84
 Q3K_BLOCK_ELEMENTS = 256
 Q3K_BLOCK_BYTES = 110
 
-# The experimental Triton Q3_K decoder is opt-in. Its first successful tile
-# is checked bit-for-bit against the established PyTorch decoder.
+# The experimental Triton Q3_K decoder is controlled by an environment
+# switch. Its first successful tile is checked bit-for-bit against the
+# established PyTorch decoder; a failure disables it for the session.
 _TRITON_Q3K_PARITY_CHECKED = False
 _TRITON_Q3K_DISABLED = False
 
