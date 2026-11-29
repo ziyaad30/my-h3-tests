@@ -271,52 +271,37 @@ class H3PerformanceProfiler:
                     for projection, original in original_forwards:
                         projection.forward = original
 
-                # Read the actual record_function events rather than relying on
-                # key_averages aggregation. This keeps the labelled range
-                # timings aligned with the individual profiler records.
-                range_events = {}
-                for event in profiler.events():
-                    if event.name in {
-                        label for label, _projection in projection_labels
-                    } | {
-                        "H3/Attention",
-                        "H3/Weight mmap read",
-                        "H3/Q3K host staging",
-                        "H3/Q3K H2D transfer",
-                        "H3/Q3K Triton decode kernel",
-                        "H3/Projection GEMM",
-                    }:
-                        range_events.setdefault(event.name, []).append(event)
+                # Aggregate record_function ranges through key_averages().
+                # profiler.events() can expose paired CPU/device records for
+                # the same range; summing those records double-counts calls
+                # and device time. key_averages() reports one aggregate per
+                # range name, matching the counts shown in the operator table.
+                range_averages = {
+                    event.key: event
+                    for event in profiler.key_averages()
+                }
 
-                def event_cuda_time_us(event):
-                    # PyTorch 2.9 uses device_time_total for accelerator
-                    # time. Avoid touching the deprecated cuda_time_total
-                    # property, which emits a FutureWarning.
-                    value = getattr(event, "device_time_total", 0.0)
-                    return float(value or 0.0)
-
-                stage_lines = []
-                for label, _projection in projection_labels:
-                    matching = range_events.get(label, [])
-                    if not matching:
-                        stage_lines.append(f"{label}: no profiler event recorded")
-                        continue
-                    cpu_us = sum(float(event.cpu_time_total or 0.0) for event in matching)
-                    cuda_us = sum(event_cuda_time_us(event) for event in matching)
-                    stage_lines.append(
+                def format_range(label, include_calls=False):
+                    event = range_averages.get(label)
+                    if event is None:
+                        return f"{label}: no profiler event recorded"
+                    cpu_us = float(event.cpu_time_total or 0.0)
+                    cuda_us = float(
+                        getattr(event, "device_time_total", 0.0) or 0.0
+                    )
+                    result = (
                         f"{label}: CPU total={cpu_us / 1000.0:.2f} ms; "
                         f"CUDA total={cuda_us / 1000.0:.2f} ms"
                     )
-                matching_attention = range_events.get("H3/Attention", [])
-                if matching_attention:
-                    cpu_us = sum(float(event.cpu_time_total or 0.0) for event in matching_attention)
-                    cuda_us = sum(event_cuda_time_us(event) for event in matching_attention)
-                    stage_lines.append(
-                        f"H3/Attention: CPU total={cpu_us / 1000.0:.2f} ms; "
-                        f"CUDA total={cuda_us / 1000.0:.2f} ms"
-                    )
-                else:
-                    stage_lines.append("H3/Attention: no profiler event recorded")
+                    if include_calls:
+                        result += f"; calls={event.count}"
+                    return result
+
+                stage_lines = [
+                    format_range(label)
+                    for label, _projection in projection_labels
+                ]
+                stage_lines.append(format_range("H3/Attention"))
                 for label in (
                     "H3/Weight mmap read",
                     "H3/Q3K host staging",
@@ -324,18 +309,8 @@ class H3PerformanceProfiler:
                     "H3/Q3K Triton decode kernel",
                     "H3/Projection GEMM",
                 ):
-                    matching = range_events.get(label, [])
-                    if not matching:
-                        stage_lines.append(f"{label}: no profiler event recorded")
-                        continue
-                    cpu_us = sum(float(event.cpu_time_total or 0.0) for event in matching)
-                    cuda_us = sum(event_cuda_time_us(event) for event in matching)
-                    stage_lines.append(
-                        f"{label}: CPU total={cpu_us / 1000.0:.2f} ms; "
-                        f"CUDA total={cuda_us / 1000.0:.2f} ms; "
-                        f"calls={len(matching)}"
-                    )
-                stage_table = "\n".join(stage_lines)
+                    stage_lines.append(format_range(label, include_calls=True))
+                stage_table = "\\n".join(stage_lines)
 
                 cpu_table = profiler.key_averages().table(
                     sort_by="self_cpu_time_total",
@@ -365,7 +340,7 @@ class H3PerformanceProfiler:
             f"Layout: text={int(text_tokens):,}, video latent="
             f"{int(latent_t)}x{int(latent_h)}x{int(latent_w)}, "
             f"audio latent={int(audio_t)} steps\n"
-            "Profiler diagnostic build: H3-STREAM-DIAG-2026-11-29-C\n"
+            "Profiler diagnostic build: H3-STREAM-DIAG-2026-11-29-D\n"
             f"Profiler source: {__file__}\n"
             f"Transformer block class source: {inspect.getsourcefile(H3TransformerBlock)}\n"
             f"Imported CUDA_MIN_ROW_TILE: {int(CUDA_MIN_ROW_TILE)}\n"
