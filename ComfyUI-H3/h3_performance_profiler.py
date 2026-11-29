@@ -283,6 +283,7 @@ class H3PerformanceProfiler:
             f"Layout: text={int(text_tokens):,}, video latent="
             f"{int(latent_t)}x{int(latent_h)}x{int(latent_w)}, "
             f"audio latent={int(audio_t)} steps\n"
+            f"CUDA projection row tile: {block.qkv_proj.row_tile} rows\n"
             f"Profiled block wall time (instrumented): {elapsed:.3f} s\n"
             f"Peak CUDA allocated during measured pass: {peak_mib:.1f} MiB\n\n"
             "MAJOR H3 STAGES (inclusive profiler ranges)\n"
