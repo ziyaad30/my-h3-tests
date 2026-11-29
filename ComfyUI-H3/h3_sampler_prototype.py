@@ -182,7 +182,7 @@ class H3Sampler_prototype:
             import comfy.model_management
             comfy.model_management.load_models_gpu([model], memory_required=0)
 
-            log.info(
+            log.debug(
                 "H3 Sampler RES Multistep | %dx%d | %d frames at %g FPS | %d evaluations | "
                 "video_shift=%g | audio_shift=%g | seed=%d | RAM trim=%s%s",
                 width, height, frames, fps, steps, video_shift, audio_shift, seed,
@@ -214,7 +214,7 @@ class H3Sampler_prototype:
             del text_states, keyframes
             gc.collect()
             _check_interrupted()
-            log.info(
+            log.debug(
                 "H3 Sampler RES Multistep joint audio/video sampling completed in %.2fs.",
                 elapsed,
             )
