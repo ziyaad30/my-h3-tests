@@ -77,9 +77,9 @@ _TRITON_Q3K_DISABLED = False
 _TRITON_Q3K_ATTEMPT_LOGGED = False
 
 # Measured on the GTX 1650:
-# 2048 was fastest in both streamed linear and transformer
-# block tests. Eight-block propagation also remained stable.
-CUDA_MIN_ROW_TILE = 512
+# The 512-row experiment reduced GEMM count but substantially increased
+# measured block time on the GTX 1650. Restore the prior 128-row baseline.
+CUDA_MIN_ROW_TILE = 128
 
 # Four threads was the fastest measured setting on the
 # user's 8-logical-processor CPU.
