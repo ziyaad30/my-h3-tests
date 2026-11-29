@@ -17,6 +17,9 @@ from .h3_transformer_ops import CUDA_MIN_ROW_TILE, H3TransformerBlock, read_chec
 
 log = logging.getLogger("MiniMax H3")
 
+# Increment this identifier for every profiler revision pushed for user testing.
+VERSION_TEST_NUMBER = "H3-VERSION-TEST-2026-11-29-001"
+
 
 class H3PerformanceProfiler:
     """Profile one real checkpoint-backed H3 block with synthetic FL2VA inputs."""
@@ -341,6 +344,7 @@ class H3PerformanceProfiler:
             f"{int(latent_t)}x{int(latent_h)}x{int(latent_w)}, "
             f"audio latent={int(audio_t)} steps\n"
             "Profiler diagnostic build: H3-STREAM-DIAG-2026-11-29-D\n"
+            f"Version test number: {VERSION_TEST_NUMBER}\n"
             f"Profiler source: {__file__}\n"
             f"Transformer block class source: {inspect.getsourcefile(H3TransformerBlock)}\n"
             f"Imported CUDA_MIN_ROW_TILE: {int(CUDA_MIN_ROW_TILE)}\n"
