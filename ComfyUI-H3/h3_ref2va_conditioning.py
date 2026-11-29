@@ -171,3 +171,78 @@ class H3Ref2VALoRADiagnostic:
                 getattr(lora, "path", "<adapter>"),
             )
             return (report,)
+
+
+class H3Ref2VAImageReferenceEncode:
+    """Wrap an already-resized ComfyUI IMAGE as a Ref2VA reference block.
+
+    Image sizing is intentionally delegated to the existing MiniMax H3 Size
+    node and ComfyUI resize nodes. This node performs VAE encoding only.
+    """
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {
+            "required": {
+                "image": ("IMAGE",),
+                "vae": ("VAE",),
+            }
+        }
+
+    RETURN_TYPES = ("H3_REF2VA_REFS", "STRING")
+    RETURN_NAMES = ("reference_blocks", "report")
+    FUNCTION = "encode"
+    CATEGORY = "MiniMax H3/Ref2VA"
+    TITLE = "H3 Ref2VA Image Reference Encode"
+
+    @torch.inference_mode()
+    def encode(self, image, vae):
+        if not isinstance(image, torch.Tensor):
+            raise TypeError("Ref2VA image input must be a ComfyUI IMAGE tensor.")
+        if image.ndim != 4 or image.shape[0] < 1 or image.shape[-1] < 3:
+            raise ValueError(
+                "Expected an already-resized IMAGE [batch,height,width,channels>=3]; "
+                f"received {tuple(image.shape)}"
+            )
+
+        height, width = int(image.shape[1]), int(image.shape[2])
+        if width % 32 or height % 32:
+            raise ValueError(
+                f"Image dimensions must already be multiples of 32; got {width}x{height}. "
+                "Use MiniMax H3 Size and a ComfyUI resize node before this encoder."
+            )
+
+        latent = vae.encode(image[:1, :, :, :3])
+        if not isinstance(latent, torch.Tensor):
+            raise TypeError(
+                "The supplied VAE returned a non-tensor latent: "
+                f"{type(latent).__name__}"
+            )
+        if latent.numel() == 0 or not torch.isfinite(latent).all().item():
+            raise FloatingPointError(
+                "Ref2VA image VAE encoding returned an empty or non-finite latent."
+            )
+
+        block = {
+            "kind": "image",
+            "latent_h": height // 16,
+            "latent_w": width // 16,
+            "latent": latent,
+        }
+        report = "\\n".join([
+            "MINIMAX H3 REF2VA IMAGE REFERENCE ENCODE",
+            "=" * 64,
+            f"Input image: {width} x {height} (used unchanged)",
+            f"VAE latent shape: {tuple(latent.shape)}",
+            f"VAE latent dtype: {latent.dtype}",
+            f"Reference latent grid: {block['latent_h']} x {block['latent_w']}",
+            f"Latent finite: {torch.isfinite(latent).all().item()}",
+            "",
+            "No resizing or dimension calculation was performed.",
+            "Sizing is expected from MiniMax H3 Size and ComfyUI resize nodes.",
+        ])
+        log.info(
+            "Ref2VA image reference encoded without resizing: %dx%d -> %s",
+            width, height, tuple(latent.shape),
+        )
+        return ([block], report)
