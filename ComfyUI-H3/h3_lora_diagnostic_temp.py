@@ -104,7 +104,7 @@ class H3LoRADiagnostic_TEMP:
             if prefix is None:
                 unclassified.append((key, shape))
                 continue
-            match = re.fullmatch(r"diffusion_model\.blocks\.(\\d+)\.(.+)", prefix)
+            match = re.fullmatch(r"diffusion_model\.blocks\.(\d+)\.(.+)", prefix)
             if match:
                 index, target = int(match.group(1)), match.group(2)
                 blocks.setdefault(index, {}).setdefault(target, {})[side] = (key, shape)
