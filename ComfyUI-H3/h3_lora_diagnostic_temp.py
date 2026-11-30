@@ -104,7 +104,7 @@ class H3LoRADiagnostic_TEMP:
             if prefix is None:
                 unclassified.append((key, shape))
                 continue
-            match = re.fullmatch(r"diffusion_model\\.blocks\\.(\\d+)\\.(.+)", prefix)
+            match = re.fullmatch(r"diffusion_model\.blocks\.(\\d+)\.(.+)", prefix)
             if match:
                 index, target = int(match.group(1)), match.group(2)
                 blocks.setdefault(index, {}).setdefault(target, {})[side] = (key, shape)
@@ -202,7 +202,7 @@ class H3LoRADiagnostic_TEMP:
             )
         except Exception as exc:
             report.append(f"CHECKPOINT_READ_FAIL: {type(exc).__name__}: {exc}")
-            return (None, "\\n".join(report))
+            return (None, "\n".join(report))
 
         attempts = (
             (
@@ -225,12 +225,12 @@ class H3LoRADiagnostic_TEMP:
                 report.append(f"{label.upper()}_VALIDATION: PASS")
                 report.extend(self._probe_adapter(adapter))
                 report.append("RESULT: LOAD AND CPU BLOCK PROBE PASSED")
-                print("[H3 TEMP LOAD TEST]\\n" + "\\n".join(report), flush=True)
-                return (adapter, "\\n".join(report))
+                print("[H3 TEMP LOAD TEST]\n" + "\n".join(report), flush=True)
+                return (adapter, "\n".join(report))
             except Exception as exc:
                 report.append(f"{label.upper()}_VALIDATION: FAIL")
                 report.append(f"  {type(exc).__name__}: {exc}")
 
         report.append("RESULT: NO SUPPORTED ADAPTER COULD LOAD THIS CHECKPOINT")
-        print("[H3 TEMP LOAD TEST]\\n" + "\\n".join(report), flush=True)
-        return (None, "\\n".join(report))
+        print("[H3 TEMP LOAD TEST]\n" + "\n".join(report), flush=True)
+        return (None, "\n".join(report))
