@@ -84,6 +84,13 @@ class H3Sampler:
         entry = conditioning[0]
         if not isinstance(entry, (list, tuple)) or len(entry) < 1:
             raise TypeError("Malformed CONDITIONING entry; expected [tensor, metadata].")
+        metadata = entry[1] if len(entry) > 1 and isinstance(entry[1], dict) else {}
+        text_token_tags = metadata.get("minimax_token_tags")
+        refs = metadata.get("minimax_refs", [])
+        if refs is None:
+            refs = []
+        if not isinstance(refs, (list, tuple)):
+            raise TypeError("H3 minimax_refs metadata must be a list or tuple.")
         text_states = entry[0]
         if not isinstance(text_states, torch.Tensor) or text_states.ndim != 3:
             raise TypeError("H3 conditioning tensor must have shape [1, tokens, 5120].")
@@ -92,6 +99,19 @@ class H3Sampler:
         text_states = text_states[0].detach().to(device="cpu", dtype=torch.float32).contiguous()
         if text_states.shape[0] < 1 or not bool(torch.isfinite(text_states).all().item()):
             raise ValueError("H3 text conditioning is empty or contains NaN/Inf.")
+        if text_token_tags is not None:
+            text_token_tags = torch.as_tensor(
+                text_token_tags, dtype=torch.long
+            ).detach().cpu().reshape(-1).contiguous()
+            if text_token_tags.numel() != text_states.shape[0]:
+                raise ValueError(
+                    f"H3 modality-tag count {text_token_tags.numel()} does not "
+                    f"match conditioning token count {text_states.shape[0]}."
+                )
+            if not bool(torch.all(
+                (text_token_tags == 0) | (text_token_tags == 1)
+            ).item()):
+                raise ValueError("H3 modality tags must contain only VIDEO=0 or TEXT=1.")
 
         latent_t = 2 if frames <= 5 else ((frames - 5) // 17) * 5 + 2
         latent_h = height // 16
@@ -146,6 +166,8 @@ class H3Sampler:
             video_latent, audio_latent, elapsed, _, _ = transformer.sample(
                 text_states=text_states,
                 keyframes=[],
+                refs=refs,
+                text_token_tags=text_token_tags,
                 latent_t=latent_t,
                 latent_h=latent_h,
                 latent_w=latent_w,
