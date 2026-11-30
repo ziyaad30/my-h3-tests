@@ -155,6 +155,7 @@ class H3Ref2VAModelLoader:
             name
             for name in folder_paths.get_filename_list("h3_ref2va_gguf")
             if "ref2va" in os.path.basename(name).lower()
+            and "q3_k" in os.path.basename(name).lower()
         ]
         if not checkpoint_files:
             checkpoint_files = [
