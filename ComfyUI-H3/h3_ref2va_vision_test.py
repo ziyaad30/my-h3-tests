@@ -139,16 +139,12 @@ def _capture_at_prefill(llm, messages, consume_stream):
 
 
 class _LayerCaptureMTMDProxy:
-    """Capture the native layer buffer immediately after each image chunk eval.
+    """Capture every native text/image chunk in prompt order."""
 
-    The proxy is local to this handler instance; it avoids monkeypatching the
-    shared mtmd_cpp module used by other ComfyUI executions.
-    """
-
-    def __init__(self, module, llm, image_captures):
+    def __init__(self, module, llm, prompt_chunks):
         self._module = module
         self._llm = llm
-        self._image_captures = image_captures
+        self._prompt_chunks = prompt_chunks
 
     def __getattr__(self, name):
         return getattr(self._module, name)
@@ -158,14 +154,19 @@ class _LayerCaptureMTMDProxy:
         if result == 0 and len(args) >= 3:
             chunk = args[2]
             chunk_type = self._module.mtmd_input_chunk_get_type(chunk)
-            if chunk_type == self._module.MTMD_INPUT_CHUNK_TYPE_IMAGE:
-                chunk_tokens = self._module.mtmd_input_chunk_get_n_tokens(chunk)
-                self._image_captures.append({
-                    "chunk_tokens": int(chunk_tokens),
-                    "snapshot": _inspect_multimodal_layer_output(
-                        self._llm, include_values=True
-                    ),
-                })
+            kind = (
+                "image"
+                if chunk_type == self._module.MTMD_INPUT_CHUNK_TYPE_IMAGE
+                else "text"
+            )
+            chunk_tokens = self._module.mtmd_input_chunk_get_n_tokens(chunk)
+            self._prompt_chunks.append({
+                "kind": kind,
+                "chunk_tokens": int(chunk_tokens),
+                "snapshot": _inspect_multimodal_layer_output(
+                    self._llm, include_values=True
+                ),
+            })
         return result
 
 
@@ -189,11 +190,10 @@ def _files(category, marker):
 
 
 class H3Ref2VAQwenVisionTest:
-    """Test Qwen3-VL image input and inspect prompt-prefill layer output.
+    """Build and inspect a raw-prompt Ref2VA Qwen3-VL conditioning sequence.
 
-    Reuses the exact 4B ClipProj loader and projection used by FL2VA.
-    This test projects captured image-chunk features; it does not yet build
-    the complete Ref2VA text/image conditioning sequence or sample H3.
+    Reuses the existing 4B ClipProj used by FL2VA. The node returns projected
+    prompt embeddings plus H3 VIDEO/TEXT modality tags; it does not run H3.
     """
 
     @classmethod
@@ -217,8 +217,12 @@ class H3Ref2VAQwenVisionTest:
             }
         }
 
-    RETURN_TYPES = ("STRING", "STRING", "H3_REF2VA_VISION_FEATURES")
-    RETURN_NAMES = ("vision_output", "report", "projected_image_features")
+    RETURN_TYPES = (
+        "STRING", "STRING", "H3_REF2VA_VISION_FEATURES", "H3_REF2VA_CONDITIONING"
+    )
+    RETURN_NAMES = (
+        "vision_output", "report", "projected_image_features", "conditioning_sequence"
+    )
     FUNCTION = "run_vision_test"
     CATEGORY = "MiniMax H3/Ref2VA/Test"
     TITLE = "Ref2VA Qwen3-VL Vision Test"
@@ -311,6 +315,22 @@ class H3Ref2VAQwenVisionTest:
             os.path.basename(model_path),
         )
         handler = handler_class(clip_model_path=mmproj_path, verbose=False)
+        # H3 uses raw prompt text, not the Qwen chat template. Keep the
+        # vision delimiters explicit so their token positions can be tagged.
+        handler.DEFAULT_SYSTEM_MESSAGE = None
+        handler.CHAT_FORMAT = (
+            "{% for message in messages %}"
+            "{% if message['role'] == 'user' %}"
+            "{% for content in message['content'] %}"
+            "{% if content['type'] == 'image_url' %}"
+            "<Picture 1>: <|vision_start|>{{ content['image_url']['url'] }}<|vision_end|>"
+            "{% elif content['type'] == 'text' %}"
+            "{{ content['text'] }}"
+            "{% endif %}"
+            "{% endfor %}"
+            "{% endif %}"
+            "{% endfor %}"
+        )
         llm = Llama(
             model_path=model_path,
             chat_handler=handler,
@@ -321,9 +341,9 @@ class H3Ref2VAQwenVisionTest:
             n_gpu_layers=0,
             verbose=False,
         )
-        image_chunk_captures = []
+        prompt_chunk_captures = []
         handler._mtmd_cpp = _LayerCaptureMTMDProxy(
-            handler._mtmd_cpp, llm, image_chunk_captures
+            handler._mtmd_cpp, llm, prompt_chunk_captures
         )
         try:
             image_messages = [
@@ -348,7 +368,10 @@ class H3Ref2VAQwenVisionTest:
             # additional multimodal image-token positions.
             _, text_capture = _capture_at_prefill(
                 llm,
-                [{"role": "user", "content": question.strip()}],
+                [{
+                    "role": "user",
+                    "content": [{"type": "text", "text": question.strip()}],
+                }],
                 consume_stream=False,
             )
         finally:
@@ -393,6 +416,9 @@ class H3Ref2VAQwenVisionTest:
                 "Capture scope: latest native decode only; earlier prompt chunks may not be retained.",
             )
 
+        image_chunk_captures = [
+            chunk for chunk in prompt_chunk_captures if chunk["kind"] == "image"
+        ]
         projected_image_features = None
         projection_report = (
             f"ClipProj: {os.path.basename(projection_path)}",
@@ -501,8 +527,8 @@ class H3Ref2VAQwenVisionTest:
                 "Scope: Qwen3-VL-4B vision smoke test only.",
                 "Handler compatibility: confirmed only if this image request returns successfully.",
                 *projection_report,
-                "Scope: projected image-chunk smoke test only; full Ref2VA text/image sequence packing, "
-                "vision/text tags, positions and H3 sampling are not implemented by this test node.",
+                "Scope: raw Ref2VA text/image sequence and modality tags are assembled; "
+                "sampler integration and reference-specific position/timestep handling remain.",
             )
         )
         if projected_image_features is None:
@@ -511,4 +537,105 @@ class H3Ref2VAQwenVisionTest:
                 "feature tensor was available for ClipProj. See the diagnostic report: "
                 + report
             )
-        return (answer.strip(), report, projected_image_features)
+
+        # Reconstruct the complete H3 prompt sequence from the ordered native
+        # mtmd chunks. Refuse partial snapshots: a final-decode-only buffer
+        # cannot safely be concatenated into conditioning.
+        ref2va_conditioning = None
+        sequence_lines = [
+            "H3 Ref2VA prompt format: raw text (no chat/system template)",
+            "Vision delimiters: <|vision_start|> and <|vision_end|>",
+        ]
+        chunk_states = []
+        chunk_tags = []
+        chunks_valid = bool(prompt_chunk_captures)
+        for chunk_index, chunk in enumerate(prompt_chunk_captures):
+            snapshot = chunk["snapshot"]
+            values = snapshot.get("values")
+            if (
+                not isinstance(values, torch.Tensor)
+                or snapshot.get("finite") is not True
+                or values.ndim != 2
+                or values.shape[1] != REF2VA_CLIPPROJ_INPUT_WIDTH
+                or values.shape[0] != chunk["chunk_tokens"]
+            ):
+                chunks_valid = False
+                sequence_lines.append(
+                    f"Prompt chunk {chunk_index + 1} ({chunk['kind']}): "
+                    f"NOT USABLE (input={chunk['chunk_tokens']}, "
+                    f"snapshot={snapshot.get('tokens', 0)} x "
+                    f"{snapshot.get('width', 0)})"
+                )
+                break
+            chunk_states.append(values.float().contiguous())
+            chunk_tags.append(torch.full(
+                (values.shape[0],),
+                0 if chunk["kind"] == "image" else 1,
+                dtype=torch.long,
+            ))
+            sequence_lines.append(
+                f"Prompt chunk {chunk_index + 1}: {chunk['kind']} "
+                f"{values.shape[0]} tokens"
+            )
+
+        if chunks_valid and chunk_states:
+            # The text chunks immediately around an image contain the
+            # <|vision_start|>/<|vision_end|> boundary tokens. H3 marks the
+            # complete vision block, including both boundary tokens, VIDEO=0.
+            for index, chunk in enumerate(prompt_chunk_captures):
+                if chunk["kind"] != "image":
+                    continue
+                if index > 0 and prompt_chunk_captures[index - 1]["kind"] == "text":
+                    if chunk_tags[index - 1].numel():
+                        chunk_tags[index - 1][-1] = 0
+                if index + 1 < len(prompt_chunk_captures):
+                    if prompt_chunk_captures[index + 1]["kind"] == "text":
+                        if chunk_tags[index + 1].numel():
+                            chunk_tags[index + 1][0] = 0
+
+            raw_sequence = torch.cat(chunk_states, dim=0)
+            token_tags = torch.cat(chunk_tags, dim=0)
+            projection = _load_ref2va_projection(projection_path)
+            matrix, mean_in, std_in, mean_out, std_out, sink_out = projection
+            normalized = (raw_sequence - mean_in) / std_in
+            sequence_embeddings = (
+                (normalized @ matrix) * std_out + mean_out
+            ).contiguous()
+            sequence_embeddings[0, :] = sink_out
+            del projection, matrix, mean_in, std_in, mean_out, std_out, sink_out
+            if (
+                sequence_embeddings.shape
+                != (raw_sequence.shape[0], 5120)
+                or token_tags.shape != (raw_sequence.shape[0],)
+                or not bool(torch.isfinite(sequence_embeddings).all().item())
+            ):
+                raise RuntimeError("Assembled Ref2VA conditioning sequence is invalid.")
+            ref2va_conditioning = {
+                "embeddings": sequence_embeddings.cpu().contiguous(),
+                "token_tags": token_tags.cpu().contiguous(),
+                "format": "H3_REF2VA_QWEN3VL_RAW_PROMPT",
+            }
+            sequence_lines.extend((
+                f"Ref2VA conditioning: PASS ({raw_sequence.shape[0]} tokens x 5120)",
+                f"Modality tags: VIDEO=0 ({int((token_tags == 0).sum())}), "
+                f"TEXT=1 ({int((token_tags == 1).sum())})",
+                "ClipProj sink_out: applied to the first token of the complete sequence",
+            ))
+        else:
+            sequence_lines.append(
+                "Ref2VA conditioning: NOT ASSEMBLED (one or more chunk snapshots "
+                "were missing, partial, non-finite, or not 2560-wide)"
+            )
+
+        report = report + "\\n" + "\\n".join(sequence_lines)
+        if ref2va_conditioning is None:
+            raise RuntimeError(
+                "The image smoke test passed, but a complete ordered Ref2VA "
+                "conditioning sequence could not be assembled. See report: " + report
+            )
+        return (
+            answer.strip(),
+            report,
+            projected_image_features,
+            ref2va_conditioning,
+        )
