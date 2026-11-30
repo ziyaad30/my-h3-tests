@@ -631,11 +631,22 @@ class H3InferenceEngine:
         self.video_projection = H3PatchProjection(
             gguf, "video", row_tile=CPU_ROW_TILE, token_tile=TOKEN_TILE
         )
+        load_global = getattr(self.lora, "load_global", None)
+        audio_patch_lora = (
+            load_global("audio_patch_proj", device="cpu")
+            if callable(load_global) else None
+        )
+        audio_out_lora = (
+            load_global("final_layer.audio_out", device="cpu")
+            if callable(load_global) else None
+        )
         self.audio_projection = H3PatchProjection(
-            gguf, "audio", row_tile=CPU_ROW_TILE, token_tile=TOKEN_TILE
+            gguf, "audio", row_tile=CPU_ROW_TILE, token_tile=TOKEN_TILE,
+            lora_factor=audio_patch_lora,
         )
         self.output_heads = H3OutputHeads(
-            gguf, row_tile=CPU_ROW_TILE, token_tile=TOKEN_TILE
+            gguf, row_tile=CPU_ROW_TILE, token_tile=TOKEN_TILE,
+            audio_lora_factor=audio_out_lora,
         )
 
         log.debug("Projecting Qwen conditioning through H3 condition_proj.")
