@@ -498,22 +498,27 @@ class H3Ref2VAQwenVisionTest:
                 "Native feature layer identity and equivalence to the ClipProj calibration tap remain unverified.",
                 "llama.cpp n_batch: 768 (raised above the observed 720-token image chunk)",
                 "Language-model GPU layers: 0 (mmproj backend uses its configured default)",
-                "Scope: raw H3 Ref2VA Qwen3-VL prompt encoding and ClipProj sequence assembly.",
-                "Qwen-VL mmproj image path: confirmed by successful image request.",
+                "Scope: Qwen3-VL image-request smoke test and native whole-prefill snapshot only.",
+                "Qwen-VL mmproj image path: request returned without an exception; image-token features are not yet captured.",
                 *projection_report,
-                "Scope: raw Ref2VA Qwen sequence and modality tags are assembled.",
-                "VAE reference rows and per-token tags are wired through H3 Ref2VA Conditioning and H3 Sampler.",
-                "End-to-end Ref2VA generation has not yet been run.",
+                "Ordered per-chunk Qwen hidden-state capture: NOT IMPLEMENTED.",
+                "ClipProj sequence projection and VIDEO/TEXT modality-tag assembly: NOT IMPLEMENTED.",
+                "H3 Ref2VA conditioning and sampler integration: NOT IMPLEMENTED.",
+                "End-to-end Ref2VA generation has not been run.",
             )
         )
         if projected_image_features is None:
-            # Safe fallback: report the successful image request and prefill
-            # snapshot without fabricating image features or conditioning.
-            return (
-                answer.strip(),
-                report,
-                torch.empty((0, 5120), dtype=torch.float32),
-                None,
+            # Do not emit a successful-looking node output with a None
+            # conditioning sequence. This diagnostic currently has no
+            # ordered per-chunk hidden-state capture, so Ref2VA conditioning
+            # cannot be assembled from the whole-prefill snapshot.
+            raise RuntimeError(
+                "Qwen3-VL image request completed, but Ref2VA conditioning "
+                "was NOT produced: ordered per-chunk hidden-state capture "
+                "is unavailable. The whole-prefill snapshot is diagnostic "
+                "only and cannot be used as the Ref2VA token sequence. "
+                "See the node report details above; no ClipProj sequence "
+                "or modality tags were generated."
             )
 
         # Reconstruct the complete H3 prompt sequence from the ordered native
