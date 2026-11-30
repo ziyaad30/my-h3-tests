@@ -122,6 +122,11 @@ class H3Ref2VALoRADiagnostic:
                 or not torch.isfinite(baseline_output).all().item()
             ):
                 raise FloatingPointError("Unadapted Ref2VA block output is invalid.")
+            baseline_output_rms = torch.sqrt(
+                baseline_output.float().square().mean()
+            ).item()
+            if not math.isfinite(baseline_output_rms):
+                raise FloatingPointError("Unadapted Ref2VA block RMS is non-finite.")
             del baseline_block
 
             block = H3TransformerBlock(
