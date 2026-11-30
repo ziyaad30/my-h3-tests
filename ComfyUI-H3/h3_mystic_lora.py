@@ -62,8 +62,7 @@ class H3MysticBlock:
 
     @torch.inference_mode()
     def add_qkv(self, x, output):
-        factor = self.factors.get("attn.qkv_proj")
-        return output if factor is None else factor.add(x, output)
+        return self.factors["attn.qkv_proj"].add(x, output)
 
     @torch.inference_mode()
     def add_linear(self, name, x, output):
@@ -74,8 +73,7 @@ class H3MysticBlock:
         }.get(name)
         if target is None:
             raise KeyError(f"Unknown Mystic H3 projection: {name}")
-        factor = self.factors.get(target)
-        return output if factor is None else factor.add(x, output)
+        return self.factors[target].add(x, output)
 
 
 class H3MysticLoRA:
@@ -140,8 +138,6 @@ class H3MysticLoRA:
     def _validate(self):
         expected = self._expected()
         self._factor_keys = {}
-        block_pair_count = 0
-        global_pair_count = 0
         with safe_open(str(self.path), framework="pt", device="cpu") as f:
             actual = set(f.keys())
             used = set()
@@ -152,14 +148,11 @@ class H3MysticLoRA:
                         prefix + suffix for suffix in self.FACTOR_SUFFIXES[side]
                         if prefix + suffix in actual
                     ]
-                    if len(candidates) > 1:
+                    if len(candidates) != 1:
                         raise ValueError(
-                            f"Mystic H3 LoRA has ambiguous {side} factors "
-                            f"for {prefix}: {candidates}"
+                            f"Mystic H3 LoRA expected exactly one {side} factor "
+                            f"for {prefix}, found {candidates}"
                         )
-                    if not candidates:
-                        resolved.append(None)
-                        continue
                     name = candidates[0]
                     actual_shape = tuple(f.get_slice(name).get_shape())
                     if actual_shape != shape:
@@ -170,18 +163,7 @@ class H3MysticLoRA:
                     resolved.append(name)
                     used.add(name)
 
-                if resolved == [None, None]:
-                    continue
-                if None in resolved:
-                    raise ValueError(
-                        f"Mystic H3 LoRA contains an unpaired A/B factor for {prefix}: "
-                        f"{resolved}"
-                    )
                 self._factor_keys[prefix] = tuple(resolved)
-                if prefix.startswith("diffusion_model.blocks."):
-                    block_pair_count += 1
-                else:
-                    global_pair_count += 1
 
             unexpected = sorted(actual - used)
             if unexpected:
@@ -190,15 +172,9 @@ class H3MysticLoRA:
                     f"{unexpected[:12]}"
                 )
 
-        if block_pair_count == 0:
-            raise ValueError(
-                "Mystic H3 LoRA contains no supported transformer-block adapters."
-            )
         print(
             f"[H3 Mystic LoRA] Validated {self.path.name}: "
-            f"{block_pair_count} block targets across "
-            f"{len({prefix.split('.')[2] for prefix in self._factor_keys if prefix.startswith('diffusion_model.blocks.')})} "
-            f"blocks, {global_pair_count} global targets, rank={RANK}, "
+            f"50 blocks x 4 targets + 2 audio targets, rank={RANK}, "
             f"alpha={self.alpha:g}, strength={self.strength:g}, "
             f"scale={self.scale:g}, FC1 half-swap={'on' if self.swap_fc1 else 'off'}",
             flush=True,
@@ -232,21 +208,17 @@ class H3MysticLoRA:
             return None
         if scope != "blocks" or not 0 <= int(index) < 50:
             raise ValueError(f"Unsupported Mystic H3 LoRA block: {scope}/{index}")
-        factors = {}
-        for target in BLOCK_TARGETS:
-            prefix = self._prefix(index, target)
-            if prefix in self._factor_keys:
-                factors[target] = self._load_factor(prefix, target, device)
-        return H3MysticBlock(factors) if factors else None
+        factors = {
+            target: self._load_factor(self._prefix(index, target), target, device)
+            for target in BLOCK_TARGETS
+        }
+        return H3MysticBlock(factors)
 
     @torch.inference_mode()
     def load_global(self, target: str, device="cpu"):
         if target not in GLOBAL_TARGETS:
             raise KeyError(f"Unknown Mystic H3 global target: {target}")
-        prefix = self._global_prefix(target)
-        if prefix not in self._factor_keys:
-            return None
-        return self._load_factor(prefix, target, device)
+        return self._load_factor(self._global_prefix(target), target, device)
 
 
 class H3MysticLoRALoader:
