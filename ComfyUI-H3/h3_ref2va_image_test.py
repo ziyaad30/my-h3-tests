@@ -42,29 +42,61 @@ class H3Ref2VAImageReferenceTest:
             raise ValueError(
                 f"Ref2VA Image Reference Test currently accepts 1-3 images; got {batch}."
             )
-        # Encode the complete IMAGE batch in one call, preserving image order.
-        latent = vae.encode(image[:, :, :, :3])
+        # H3's temporal VAE wrapper interprets IMAGE batch dimension as
+        # video time when several images are encoded together. Encode each
+        # reference independently so every result has batch=1 and time=1.
+        per_image_latents = []
+        latent_spatial_shape = None
+        for image_index in range(batch):
+            image_latent = vae.encode(
+                image[image_index:image_index + 1, :, :, :3]
+            )
 
-        if not isinstance(latent, torch.Tensor):
-            raise TypeError(
-                "VAE.encode must return a torch.Tensor; "
-                f"received {type(latent).__name__}."
-            )
-        if latent.numel() == 0:
-            raise RuntimeError("VAE.encode returned an empty latent tensor.")
-        if latent.ndim != 5 or latent.shape[0] != batch:
+            if not isinstance(image_latent, torch.Tensor):
+                raise TypeError(
+                    "VAE.encode must return a torch.Tensor for each image; "
+                    f"image {image_index + 1} returned "
+                    f"{type(image_latent).__name__}."
+                )
+            if image_latent.numel() == 0:
+                raise RuntimeError(
+                    f"VAE.encode returned an empty latent for image {image_index + 1}."
+                )
+            if (
+                image_latent.ndim != 5
+                or image_latent.shape[0] != 1
+                or image_latent.shape[1] != 24
+                or image_latent.shape[2] != 1
+            ):
+                raise RuntimeError(
+                    f"H3 VAE must return one reference latent per individual image "
+                    f"with shape [1, 24, 1, H, W]; image {image_index + 1} "
+                    f"returned {tuple(image_latent.shape)}."
+                )
+            if not bool(torch.isfinite(image_latent).all().item()):
+                raise RuntimeError(
+                    f"VAE reference latent for image {image_index + 1} contains NaN or Inf."
+                )
+
+            current_spatial_shape = tuple(int(v) for v in image_latent.shape[-2:])
+            if latent_spatial_shape is None:
+                latent_spatial_shape = current_spatial_shape
+            elif current_spatial_shape != latent_spatial_shape:
+                raise ValueError(
+                    "All reference images must produce the same latent spatial "
+                    f"dimensions to form a ComfyUI LATENT batch; image 1 produced "
+                    f"{latent_spatial_shape}, image {image_index + 1} produced "
+                    f"{current_spatial_shape}. Resize/crop the images to matching "
+                    "dimensions before batching."
+                )
+            per_image_latents.append(image_latent)
+
+        latent = torch.cat(per_image_latents, dim=0)
+        if latent.shape[0] != batch:
             raise RuntimeError(
-                f"Expected VAE latent batch [{batch}, 24, 1, H, W] "
-                f"with one latent per input image; got {tuple(latent.shape)}."
+                f"Internal Ref2VA latent batch assembly error: expected {batch} "
+                f"images, got {latent.shape[0]}."
             )
-        if latent.shape[1] != 24 or latent.shape[2] != 1:
-            raise RuntimeError(
-                f"Expected H3 reference latent channels/time [24, 1], "
-                f"got {tuple(latent.shape)}."
-            )
-        finite = bool(torch.isfinite(latent).all().item())
-        if not finite:
-            raise RuntimeError("VAE reference latent contains NaN or Inf.")
 
         report = "\n".join(
             (
