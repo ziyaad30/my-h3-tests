@@ -12,11 +12,39 @@ from PIL import Image
 
 import folder_paths
 import llama_cpp.llama_cpp as llama_binding
-
-from .h3_text_encoder import _load_projection
+from safetensors.torch import load_file
 
 
 log = logging.getLogger("MiniMax H3")
+
+def _load_ref2va_projection(path):
+    """Load and validate the same H3 4B ClipProj-v3.1 tensors as FL2VA."""
+    weights = load_file(path, device="cpu")
+    required = ("W", "mean_in", "std_in", "mean_out", "std_out", "sink_out")
+    missing = [key for key in required if key not in weights]
+    if missing:
+        raise RuntimeError(f"ClipProj is missing tensors: {missing}")
+
+    matrix = weights["W"].float().contiguous()
+    mean_in = weights["mean_in"].float().reshape(-1).contiguous()
+    std_in = weights["std_in"].float().reshape(-1).contiguous()
+    mean_out = weights["mean_out"].float().reshape(-1).contiguous()
+    std_out = weights["std_out"].float().reshape(-1).contiguous()
+    sink_out = weights["sink_out"].float().reshape(-1).contiguous()
+    del weights
+
+    if tuple(matrix.shape) != (2560, 5120):
+        raise RuntimeError(f"Unexpected ClipProj W shape: {tuple(matrix.shape)}")
+    if mean_in.numel() != 2560 or std_in.numel() != 2560:
+        raise RuntimeError("Invalid ClipProj input statistics")
+    if (mean_out.numel() != 5120 or std_out.numel() != 5120
+            or sink_out.numel() != 5120):
+        raise RuntimeError("Invalid ClipProj output statistics")
+    if not bool(torch.all(std_in != 0).item()):
+        raise RuntimeError("ClipProj std_in contains zero values")
+
+    return matrix, mean_in, std_in, mean_out, std_out, sink_out
+
 
 # Qwen3-VL-4B hidden width consumed by the existing H3 ClipProj-v3.1.
 REF2VA_CLIPPROJ_INPUT_WIDTH = 2560
@@ -398,7 +426,7 @@ class H3Ref2VAQwenVisionTest:
                     and raw_image_features.ndim == 2
                     and raw_image_features.shape[1] == 2560
                 ):
-                    projection = _load_projection(projection_path)
+                    projection = _load_ref2va_projection(projection_path)
                     matrix, mean_in, std_in, mean_out, std_out, sink_out = projection
                     normalized = (raw_image_features.float() - mean_in) / std_in
                     projected_image_features = (
