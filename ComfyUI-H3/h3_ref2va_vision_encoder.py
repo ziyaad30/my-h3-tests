@@ -117,7 +117,7 @@ class H3Ref2VAQwenVisionTest:
             messages_content.append({
                 "type": "image_url",
                 "image_url": {
-                    "url": _image_to_data_url(reference_images[index], max_size=896)
+                    "url": _image_to_data_url(reference_images[index], max_size=1024)
                 },
             })
         messages_content.append({"type": "text", "text": prompt.strip()})
@@ -323,7 +323,7 @@ def _encode_ref2va_qwen3vl(
         messages_content.append({
             "type": "image_url",
             "image_url": {
-                "url": _image_to_data_url(reference_images[index], max_size=1024)
+                "url": _image_to_data_url(reference_images[index], max_size=896)
             },
         })
     messages_content.append({"type": "text", "text": prompt.strip()})
