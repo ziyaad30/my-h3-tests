@@ -35,8 +35,8 @@ class H3Ref2VAImageResize:
     RETURN_TYPES = ("IMAGE", "STRING")
     RETURN_NAMES = ("image", "report")
     FUNCTION = "resize"
-    CATEGORY = "MiniMax H3/Ref2VA"
-    TITLE = "H3 Ref2VA Image Resize (High Quality)"
+    CATEGORY = "MiniMax H3/Image"
+    TITLE = "H3 Image Resize (High Quality)"
 
     @torch.inference_mode()
     def resize(self, image, width, height, resize_method):
