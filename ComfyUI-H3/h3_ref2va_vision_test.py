@@ -281,7 +281,7 @@ class H3Ref2VAQwenVisionTest:
             )
 
         log.info(
-            "Starting Qwen3-VL Ref2VA chunk capture with custom llama.cpp CPU execution: %s",
+            "Starting Qwen3-VL Ref2VA chunk capture with GPU-offloaded Llama and MTMD vision: %s",
             os.path.basename(model_path),
         )
         handler = handler_class(clip_model_path=mmproj_path, verbose=False)
@@ -291,7 +291,7 @@ class H3Ref2VAQwenVisionTest:
             chat_handler=handler,
             n_ctx=4096,
             n_batch=768,
-            n_gpu_layers=0,
+            n_gpu_layers=-1,
             verbose=False,
         )
 
@@ -335,9 +335,9 @@ class H3Ref2VAQwenVisionTest:
                     f"mtmd_tokenize failed with error code {tokenize_result}."
                 )
 
-            llm.reset()
-            llm._ctx.kv_cache_clear()
-            llm.n_tokens = 0
+            # This is a fresh Llama context, just like the temporary
+            # FL2V text-encoder path. Its KV cache and n_tokens already start
+            # empty; do not reset/clear native state before the first decode.
             n_chunks = int(mtmd_cpp.mtmd_input_chunks_size(chunks))
             if n_chunks < 3:
                 raise RuntimeError(
