@@ -558,7 +558,7 @@ class H3InferenceEngine:
         seed: int,
         refs: list[dict] | None = None,
         text_token_tags: torch.Tensor | None = None,
-        lora: H3TurboLoRA | None = None,
+        lora: object | None = None,
         transformer_blocks: torch.nn.ModuleList | None = None,
         fps: float = DEFAULT_FPS,
         trim_working_set: bool = False,
