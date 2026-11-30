@@ -11,18 +11,24 @@ extraction and H3 modality tags are a separate implementation step.
 from __future__ import annotations
 
 import base64
+import ctypes
 import gc
 import io
 import logging
 import os
 import threading
 
+import numpy as np
+
 import torch
 from PIL import Image
 
 import folder_paths
 import llama_cpp
+import llama_cpp.llama_cpp as llama_binding
 from llama_cpp import Llama
+
+from .h3_text_encoder import _load_projection
 
 
 log = logging.getLogger("MiniMax H3")
@@ -111,7 +117,7 @@ class H3Ref2VAQwenVisionTest:
             messages_content.append({
                 "type": "image_url",
                 "image_url": {
-                    "url": _image_to_data_url(reference_images[index], max_size=1024)
+                    "url": _image_to_data_url(reference_images[index], max_size=896)
                 },
             })
         messages_content.append({"type": "text", "text": prompt.strip()})
@@ -169,14 +175,6 @@ class H3Ref2VAQwenVisionTest:
 # ---------------------------------------------------------------------------
 # H3 Ref2VA: image-conditioned Qwen3-VL hidden states through llama.cpp
 # ---------------------------------------------------------------------------
-
-import ctypes
-import numpy as np
-
-import llama_cpp.llama_cpp as llama_binding
-
-from .h3_text_encoder import _load_projection
-
 
 class _PromptEvaluated(Exception):
     """Internal stop signal: the multimodal prompt is evaluated; do not generate."""
@@ -280,7 +278,7 @@ class _MTMDCaptureProxy:
             n_batch, logits_last, new_n_past,
         )
         if result == 0 and chunk_type == self._module.MTMD_INPUT_CHUNK_TYPE_IMAGE:
-            after = int(new_n_past.value)
+            after = int(new_n_past._obj.value)
             added = after - before
             if added <= 0:
                 raise RuntimeError(
