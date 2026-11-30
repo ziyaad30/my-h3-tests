@@ -255,9 +255,49 @@ class H3Ref2VAQwenVisionTest:
         finally:
             llm.close()
 
-        answer = result["choices"][0]["message"].get("content")
         if not isinstance(answer, str) or not answer.strip():
             raise RuntimeError("Qwen3-VL returned no text for the image.")
+
+        if not image_capture.get("available"):
+            capture_lines = (
+                "Custom llama_get_layer_output API: NOT AVAILABLE",
+                "Prefill capture: NOT TESTED",
+                "Layer index: NOT EXPOSED",
+                "Image patch tokens: NOT VERIFIED",
+            )
+        elif image_capture.get("error"):
+            capture_lines = (
+                "Custom llama_get_layer_output API: PRESENT",
+                f"Prefill capture: ERROR ({image_capture['error']})",
+                "Layer index: NOT EXPOSED",
+                "Image patch tokens: NOT VERIFIED",
+            )
+        else:
+            image_tokens = image_capture.get("tokens", 0)
+            width = image_capture.get("width", 0)
+            finite = image_capture.get("finite") is True
+            baseline_tokens = text_capture.get("tokens", 0)
+            if (
+                finite
+                and text_capture.get("finite") is True
+                and image_tokens > baseline_tokens
+            ):
+                patch_status = (
+                    "MORE MULTIMODAL TOKENS THAN TEXT-ONLY BASELINE "
+                    "(image tokens likely included; not individually identified)"
+                )
+            elif finite and text_capture.get("finite") is True:
+                patch_status = "NOT DISTINGUISHED FROM TEXT-ONLY BASELINE"
+            else:
+                patch_status = "NOT VERIFIED (invalid or non-finite capture)"
+            capture_lines = (
+                "Custom llama_get_layer_output API: PRESENT",
+                f"Image prefill capture: {image_tokens} tokens x {width} features",
+                f"Image prefill finite: {'PASS' if finite else 'FAIL'}",
+                f"Text-only baseline: {baseline_tokens} tokens",
+                "Layer index: NOT EXPOSED by this native API",
+                f"Image patch tokens: {patch_status}",
+            )
 
         report = "\n".join(
             (
