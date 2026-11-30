@@ -99,6 +99,36 @@ def _capture_at_prefill(llm, messages, consume_stream):
             stream.close()
 
 
+
+class _LayerCaptureMTMDProxy:
+    """Capture the native layer buffer immediately after each image chunk eval.
+
+    The proxy is local to this handler instance; it avoids monkeypatching the
+    shared mtmd_cpp module used by other ComfyUI executions.
+    """
+
+    def __init__(self, module, llm, image_captures):
+        self._module = module
+        self._llm = llm
+        self._image_captures = image_captures
+
+    def __getattr__(self, name):
+        return getattr(self._module, name)
+
+    def mtmd_helper_eval_chunk_single(self, *args, **kwargs):
+        result = self._module.mtmd_helper_eval_chunk_single(*args, **kwargs)
+        if result == 0 and len(args) >= 3:
+            chunk = args[2]
+            chunk_type = self._module.mtmd_input_chunk_get_type(chunk)
+            if chunk_type == self._module.MTMD_INPUT_CHUNK_TYPE_IMAGE:
+                chunk_tokens = self._module.mtmd_input_chunk_get_n_tokens(chunk)
+                self._image_captures.append({
+                    "chunk_tokens": int(chunk_tokens),
+                    "snapshot": _inspect_multimodal_layer_output(self._llm),
+                })
+        return result
+
+
 # Keep these selectors separate from the existing FL2VA text encoder.
 folder_paths.folder_names_and_paths["h3_ref2va_qwen_gguf"] = (
     folder_paths.get_folder_paths("clip"),
@@ -230,6 +260,10 @@ class H3Ref2VAQwenVisionTest:
             n_gpu_layers=0,
             verbose=False,
         )
+        image_chunk_captures = []
+        handler._mtmd_cpp = _LayerCaptureMTMDProxy(
+            handler._mtmd_cpp, llm, image_chunk_captures
+        )
         try:
             image_messages = [
                 {
@@ -298,6 +332,33 @@ class H3Ref2VAQwenVisionTest:
                 "Capture scope: latest native decode only; earlier prompt chunks may not be retained.",
             )
 
+        if image_chunk_captures:
+            last_image_chunk = image_chunk_captures[-1]
+            image_chunk_snapshot = last_image_chunk["snapshot"]
+            if image_chunk_snapshot.get("error"):
+                image_chunk_lines = (
+                    f"Image chunks captured: {len(image_chunk_captures)}",
+                    f"Last image chunk input tokens: {last_image_chunk['chunk_tokens']}",
+                    f"Image-chunk layer snapshot: ERROR ({image_chunk_snapshot['error']})",
+                )
+            else:
+                image_chunk_lines = (
+                    f"Image chunks captured: {len(image_chunk_captures)}",
+                    f"Last image chunk input tokens: {last_image_chunk['chunk_tokens']}",
+                    "Last image chunk native snapshot: "
+                    f"{image_chunk_snapshot.get('tokens', 0)} tokens x "
+                    f"{image_chunk_snapshot.get('width', 0)} features",
+                    "Last image chunk snapshot finite: "
+                    f"{'PASS' if image_chunk_snapshot.get('finite') is True else 'FAIL/UNAVAILABLE'}",
+                    "Image-chunk scope: snapshot taken immediately after the image helper returns; "
+                    "if the helper uses multiple native decodes, this is only its final decode.",
+                )
+        else:
+            image_chunk_lines = (
+                "Image chunks captured: 0",
+                "Image-chunk native snapshot: NOT CAPTURED",
+            )
+
         report = "\n".join(
             (
                 "H3 REF2VA QWEN3-VL IMAGE TEST",
@@ -307,6 +368,7 @@ class H3Ref2VAQwenVisionTest:
                 f"Chat handler: {handler_name}",
                 "Multimodal image request: PASS",
                 *capture_lines,
+                *image_chunk_lines,
                 "Language-model GPU layers: 0 (mmproj backend uses its configured default)",
                 "Scope: Qwen3-VL-4B vision smoke test only.",
                 "Handler compatibility: confirmed only if this image request returns successfully.",
