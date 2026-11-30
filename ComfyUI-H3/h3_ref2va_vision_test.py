@@ -491,21 +491,11 @@ class H3Ref2VAQwenVisionTest:
                     lambda: mtmd_cpp.mtmd_input_chunks_free(chunks)
                     if chunks is not None else None,
                 ),
-                (
-                    "MTMD context",
-                    handler._exit_stack.close,
-                ),
-                (
-                    "Qwen3-VL llama model/context",
-                    llm.close,
-                ),
             )
             for resource_name, release in cleanup:
                 try:
                     release()
                 except Exception:
-                    # Keep attempting later destructors if one native
-                    # release fails; report every failure explicitly.
                     log.exception("Failed to release %s.", resource_name)
 
             for bitmap_index, bitmap in enumerate(bitmaps):
@@ -516,6 +506,15 @@ class H3Ref2VAQwenVisionTest:
                         "Failed to release MTMD image bitmap %d.", bitmap_index + 1
                     )
             bitmaps.clear()
+
+            for resource_name, release in (
+                ("MTMD context", handler._exit_stack.close),
+                ("Qwen3-VL llama model/context", llm.close),
+            ):
+                try:
+                    release()
+                except Exception:
+                    log.exception("Failed to release %s.", resource_name)
 
             # The cleanup tuple contains bound methods and lambdas that keep
             # the native owners alive; discard it before collecting.
