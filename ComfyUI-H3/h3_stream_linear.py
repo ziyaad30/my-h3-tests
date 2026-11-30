@@ -72,12 +72,15 @@ TYPE_F32 = 0
 TYPE_F16 = 1
 TYPE_Q2_K = 10
 TYPE_Q3_K = 11
+TYPE_Q4_K = 12
 TYPE_BF16 = 30
 
 Q2K_BLOCK_ELEMENTS = 256
 Q2K_BLOCK_BYTES = 84
 Q3K_BLOCK_ELEMENTS = 256
 Q3K_BLOCK_BYTES = 110
+Q4K_BLOCK_ELEMENTS = 256
+Q4K_BLOCK_BYTES = 144
 
 # The experimental Triton Q3_K decoder is controlled by an environment
 # switch. Its first successful tile is checked bit-for-bit against the
@@ -320,6 +323,11 @@ class GGUF:
                 raise ValueError(f"Q2_K element count not divisible by 256: {t.name}")
             return (n // Q2K_BLOCK_ELEMENTS) * Q2K_BLOCK_BYTES
 
+        if t.ggml_type == TYPE_Q4_K:
+            if n % Q4K_BLOCK_ELEMENTS:
+                raise ValueError(f"Q4_K element count not divisible by 256: {t.name}")
+            return (n // Q4K_BLOCK_ELEMENTS) * Q4K_BLOCK_BYTES
+
         if t.ggml_type == TYPE_Q3_K:
             if n % Q3K_BLOCK_ELEMENTS:
                 raise ValueError(f"Q3_K element count not divisible by 256: {t.name}")
@@ -434,6 +442,11 @@ class GGUF:
             if width % Q2K_BLOCK_ELEMENTS:
                 raise ValueError(f"Invalid Q2_K input width: {name}")
             bytes_per_row = (width // Q2K_BLOCK_ELEMENTS) * Q2K_BLOCK_BYTES
+
+        elif t.ggml_type == TYPE_Q4_K:
+            if width % Q4K_BLOCK_ELEMENTS:
+                raise ValueError(f"Invalid Q4_K input width: {name}")
+            bytes_per_row = (width // Q4K_BLOCK_ELEMENTS) * Q4K_BLOCK_BYTES
 
         elif t.ggml_type == TYPE_Q3_K:
             if width % Q3K_BLOCK_ELEMENTS:
@@ -923,6 +936,132 @@ def _decode_q3k_torch(raw, row_count, input_width, device):
 
 
 # ============================================================
+# Q4_K DECODER (256 values / 144 bytes)
+# ============================================================
+
+def _q4k_scale_min(block, index):
+    scales = block[4:16]
+    if index < 4:
+        return int(scales[index] & 63), int(scales[index + 4] & 63)
+    return (
+        int((scales[index + 4] & 15) | ((scales[index - 4] >> 6) << 4)),
+        int((scales[index + 4] >> 4) | ((scales[index] >> 6) << 4)),
+    )
+
+
+def decode_q4k_reference(raw):
+    if len(raw) % Q4K_BLOCK_BYTES:
+        raise ValueError("Invalid Q4_K byte count")
+    blocks = np.frombuffer(raw, dtype=np.uint8).reshape(-1, Q4K_BLOCK_BYTES)
+    output = np.empty((blocks.shape[0], 256), dtype=np.float32)
+    for b in range(blocks.shape[0]):
+        block = blocks[b]
+        d, dmin = np.frombuffer(block[:4].tobytes(), dtype="<f2").astype(np.float32)
+        qs = block[16:144]
+        dst = 0
+        for group in range(4):
+            scale1, min1 = _q4k_scale_min(block, group * 2)
+            scale2, min2 = _q4k_scale_min(block, group * 2 + 1)
+            q = qs[group * 32:(group + 1) * 32]
+            output[b, dst:dst + 32] = d * scale1 * (q & 15).astype(np.float32) - dmin * min1
+            dst += 32
+            output[b, dst:dst + 32] = d * scale2 * (q >> 4).astype(np.float32) - dmin * min2
+            dst += 32
+    return output.reshape(-1)
+
+
+@njit(cache=True, parallel=True)
+def _decode_q4k_numba_kernel(blocks, d_values, dmin_values):
+    output = np.empty(blocks.shape[0] * 256, dtype=np.float32)
+    for b in prange(blocks.shape[0]):
+        d = d_values[b]
+        dmin = dmin_values[b]
+        scales = np.empty(8, dtype=np.int32)
+        mins = np.empty(8, dtype=np.int32)
+        for j in range(8):
+            if j < 4:
+                scales[j] = np.int32(blocks[b, 4 + j] & 63)
+                mins[j] = np.int32(blocks[b, 8 + j] & 63)
+            else:
+                scales[j] = np.int32((blocks[b, 4 + j + 4] & 15) | ((blocks[b, 4 + j - 4] >> 6) << 4))
+                mins[j] = np.int32((blocks[b, 4 + j + 4] >> 4) | ((blocks[b, 4 + j] >> 6) << 4))
+        dst = 0
+        for group in range(4):
+            qbase = 16 + group * 32
+            si = group * 2
+            for lane in range(32):
+                q = np.int32(blocks[b, qbase + lane] & 15)
+                output[b * 256 + dst] = d * np.float32(scales[si]) * np.float32(q) - dmin * np.float32(mins[si])
+                dst += 1
+            for lane in range(32):
+                q = np.int32(blocks[b, qbase + lane] >> 4)
+                output[b * 256 + dst] = d * np.float32(scales[si + 1]) * np.float32(q) - dmin * np.float32(mins[si + 1])
+                dst += 1
+    return output
+
+
+def decode_q4k(raw):
+    if isinstance(raw, (bytes, bytearray, memoryview)):
+        raw = np.frombuffer(raw, dtype=np.uint8)
+    else:
+        raw = np.asarray(raw, dtype=np.uint8).reshape(-1)
+    if raw.size % Q4K_BLOCK_BYTES:
+        raise ValueError("Invalid Q4_K data size; expected a multiple of 144 bytes.")
+    blocks = np.ascontiguousarray(raw.reshape(-1, Q4K_BLOCK_BYTES))
+    factors = np.frombuffer(blocks[:, :4].copy().tobytes(), dtype="<f2").astype(np.float32).reshape(-1, 2)
+    return _decode_q4k_numba_kernel(blocks, factors[:, 0], factors[:, 1])
+
+
+@torch.inference_mode()
+def _decode_q4k_torch(raw, row_count, input_width, device):
+    if input_width % 256:
+        raise ValueError("Q4_K input width must be divisible by 256")
+    block_count = row_count * (input_width // 256)
+    raw_array = np.frombuffer(raw, dtype=np.uint8)
+    if raw_array.size != block_count * Q4K_BLOCK_BYTES:
+        raise ValueError("Q4_K tile byte count mismatch")
+    packed = torch.from_numpy(raw_array.copy()).to(device=device)
+    blocks = packed.view(block_count, Q4K_BLOCK_BYTES)
+    sr = blocks[:, 4:16].to(torch.int32)
+    scales, mins = [], []
+    for j in range(8):
+        if j < 4:
+            scales.append(sr[:, j] & 63)
+            mins.append(sr[:, j + 4] & 63)
+        else:
+            scales.append((sr[:, j + 4] & 15) | ((sr[:, j - 4] >> 6) << 4))
+            mins.append((sr[:, j + 4] >> 4) | ((sr[:, j] >> 6) << 4))
+    scales = torch.stack(scales, dim=1).to(torch.float32)
+    mins = torch.stack(mins, dim=1).to(torch.float32)
+    factors = blocks[:, :4].contiguous().view(torch.float16).to(torch.float32)
+    d, dmin = factors[:, 0:1], factors[:, 1:2]
+    quant = blocks[:, 16:144].to(torch.int32)
+    parts = []
+    for group in range(4):
+        q = quant[:, group * 32:(group + 1) * 32]
+        si = group * 2
+        parts.append(d * scales[:, si:si + 1] * (q & 15).to(torch.float32) - dmin * mins[:, si:si + 1])
+        parts.append(d * scales[:, si + 1:si + 2] * (q >> 4).to(torch.float32) - dmin * mins[:, si + 1:si + 2])
+    return torch.cat(parts, dim=1).reshape(row_count, input_width)
+
+
+def test_q4k_decoder():
+    rng = np.random.default_rng(4321)
+    raw = rng.integers(0, 256, size=Q4K_BLOCK_BYTES * 8, dtype=np.uint8)
+    blocks = raw.reshape(-1, Q4K_BLOCK_BYTES)
+    factors = rng.uniform(0.001, 1.0, size=(blocks.shape[0], 2)).astype("<f2")
+    blocks[:, :4] = factors.view(np.uint8).reshape(-1, 4)
+    expected = decode_q4k_reference(raw.tobytes())
+    np.testing.assert_allclose(decode_q4k(raw), expected, rtol=0, atol=0)
+    cpu = _decode_q4k_torch(raw.tobytes(), blocks.shape[0], 256, "cpu").numpy().reshape(-1)
+    np.testing.assert_allclose(cpu, expected, rtol=0, atol=0)
+    if torch.cuda.is_available():
+        cuda = _decode_q4k_torch(raw.tobytes(), blocks.shape[0], 256, "cuda:0").cpu().numpy().reshape(-1)
+        np.testing.assert_allclose(cuda, expected, rtol=0, atol=0)
+    print("Q4_K reference/Numba/Torch decoder parity: PASSED")
+
+
+# ============================================================
 # OTHER GGML WEIGHT DECODERS
 # ============================================================
 
@@ -933,6 +1072,9 @@ def decode_weight_tile(raw, ggml_type, row_count, input_width):
 
     if ggml_type == TYPE_Q3_K:
         return decode_q3k(raw).reshape(row_count, input_width)
+
+    if ggml_type == TYPE_Q4_K:
+        return decode_q4k(raw).reshape(row_count, input_width)
 
     if ggml_type == TYPE_F32:
         return np.frombuffer(
@@ -1030,6 +1172,8 @@ class TiledGGUFLinear(torch.nn.Module):
 
         if self.ggml_type == TYPE_Q2_K and self.input_width % Q2K_BLOCK_ELEMENTS:
             raise ValueError(f"Q2_K input width is not block-aligned: {self.name}")
+        if self.ggml_type == TYPE_Q4_K and self.input_width % Q4K_BLOCK_ELEMENTS:
+            raise ValueError(f"Q4_K input width is not block-aligned: {self.name}")
         if self.ggml_type == TYPE_Q3_K and self.input_width % Q3K_BLOCK_ELEMENTS:
             raise ValueError(f"Q3_K input width is not block-aligned: {self.name}")
 
@@ -1126,7 +1270,7 @@ class TiledGGUFLinear(torch.nn.Module):
                     # raw is a memoryview into the mmap, not a copied host buffer.
                     raw_bytes = 0
     
-                    if self.device.type == "cuda" and self.ggml_type in (TYPE_Q2_K, TYPE_Q3_K):
+                    if self.device.type == "cuda" and self.ggml_type in (TYPE_Q2_K, TYPE_Q3_K, TYPE_Q4_K):
                         if self.ggml_type == TYPE_Q2_K:
                             pinned_count_before = len(pinned_sources)
                             weight = _decode_q2k_torch(
@@ -1138,6 +1282,8 @@ class TiledGGUFLinear(torch.nn.Module):
                             )
                             for _source, pinned_bytes in pinned_sources[pinned_count_before:]:
                                 self.gguf.memory_stats.add_host(pinned_bytes)
+                        elif self.ggml_type == TYPE_Q4_K:
+                            weight = _decode_q4k_torch(raw, rows, self.input_width, self.device)
                         else:
                             global _TRITON_Q3K_PARITY_CHECKED, _TRITON_Q3K_DISABLED, _TRITON_Q3K_ATTEMPT_LOGGED
                             use_triton_q3k = (
