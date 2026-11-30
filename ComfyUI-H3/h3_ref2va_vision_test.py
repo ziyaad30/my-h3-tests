@@ -16,6 +16,9 @@ import llama_cpp.llama_cpp as llama_binding
 
 log = logging.getLogger("MiniMax H3")
 
+# Official Ref2VA Qwen3-VL vision_config.out_hidden_size.
+REF2VA_QWEN3_VL_FEATURE_WIDTH = 5120
+
 
 def _inspect_multimodal_layer_output(llm):
     """Copy the native layer buffer while the prompt-prefill output is live."""
@@ -361,6 +364,28 @@ class H3Ref2VAQwenVisionTest:
                 "Image-chunk native snapshot: NOT CAPTURED",
             )
 
+        image_chunk_width = 0
+        if image_chunk_captures:
+            image_chunk_width = int(
+                image_chunk_captures[-1]["snapshot"].get("width", 0) or 0
+            )
+        if image_chunk_width:
+            width_compatibility = (
+                "MATCH"
+                if image_chunk_width == REF2VA_QWEN3_VL_FEATURE_WIDTH
+                else "MISMATCH"
+            )
+            width_line = (
+                f"Captured native feature width vs Ref2VA encoder width: "
+                f"{image_chunk_width} vs {REF2VA_QWEN3_VL_FEATURE_WIDTH} "
+                f"({width_compatibility})"
+            )
+        else:
+            width_line = (
+                "Captured native feature width vs Ref2VA encoder width: "
+                f"UNAVAILABLE (Ref2VA expects {REF2VA_QWEN3_VL_FEATURE_WIDTH})"
+            )
+
         report = "\n".join(
             (
                 "H3 REF2VA QWEN3-VL IMAGE TEST",
@@ -371,6 +396,8 @@ class H3Ref2VAQwenVisionTest:
                 "Multimodal image request: PASS",
                 *capture_lines,
                 *image_chunk_lines,
+                width_line,
+                "Ref2VA feature-width check only; layer identity and feature semantics are still unverified.",
                 "llama.cpp n_batch: 768 (raised above the observed 720-token image chunk)",
                 "Language-model GPU layers: 0 (mmproj backend uses its configured default)",
                 "Scope: Qwen3-VL-4B vision smoke test only.",
