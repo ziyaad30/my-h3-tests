@@ -18,61 +18,82 @@ log = logging.getLogger("MiniMax H3")
 
 
 def _inspect_multimodal_layer_output(llm):
-    """Probe the same custom native output API used by the H3 text encoder.
-
-    This only reports what the installed binding exposes for the live
-    multimodal chat context. It does not assume the returned width/layer is
-    the official H3-Encoder's 50th-layer representation.
-    """
+    """Copy the native layer buffer while the prompt-prefill output is live."""
     native_fn = getattr(llama_binding, "llama_get_layer_output", None)
     if native_fn is None:
-        return (
-            "Custom llama_get_layer_output API: NOT AVAILABLE",
-            "Multimodal hidden-state extraction: NOT TESTED",
-        )
+        return {"available": False}
 
     try:
-        ctx = llm._ctx.ctx
         token_count = ctypes.c_int32(0)
         embedding_width = ctypes.c_int32(0)
         pointer = native_fn(
-            ctx,
+            llm._ctx.ctx,
             ctypes.byref(token_count),
             ctypes.byref(embedding_width),
         )
-        if not pointer:
-            return (
-                "Custom llama_get_layer_output API: PRESENT",
-                "Multimodal layer output: NULL",
-            )
-        if token_count.value <= 0 or embedding_width.value <= 0:
-            return (
-                "Custom llama_get_layer_output API: PRESENT",
-                "Multimodal layer output: INVALID DIMENSIONS "
-                f"({token_count.value}x{embedding_width.value})",
-            )
+        if not pointer or token_count.value <= 0 or embedding_width.value <= 0:
+            return {
+                "available": True,
+                "tokens": max(0, token_count.value),
+                "width": max(0, embedding_width.value),
+                "finite": None,
+            }
 
         total = token_count.value * embedding_width.value
         raw = ctypes.cast(
             pointer,
             ctypes.POINTER(ctypes.c_float * total),
         ).contents
-        values = np.ctypeslib.as_array(raw)
-        finite = bool(np.isfinite(values).all())
-        return (
-            "Custom llama_get_layer_output API: PRESENT",
-            f"Multimodal layer output: {token_count.value} tokens x "
-            f"{embedding_width.value} features",
-            f"Multimodal layer output finite: {'PASS' if finite else 'FAIL'}",
-        )
+        values = np.ctypeslib.as_array(raw).copy()
+        return {
+            "available": True,
+            "tokens": token_count.value,
+            "width": embedding_width.value,
+            "finite": bool(np.isfinite(values).all()),
+        }
     except Exception as exc:
         detail = " ".join(str(exc).split())
-        if len(detail) > 240:
-            detail = detail[:237] + "..."
-        return (
-            "Custom llama_get_layer_output API: PRESENT",
-            f"Multimodal layer output probe: ERROR ({type(exc).__name__}: {detail})",
-        )
+        if len(detail) > 180:
+            detail = detail[:177] + "..."
+        return {"available": True, "error": f"{type(exc).__name__}: {detail}"}
+
+
+def _capture_at_prefill(llm, messages, consume_stream):
+    """Inspect immediately after the first streamed token is yielded.
+
+    llama.cpp yields the first sampled token before evaluating it, leaving the
+    prompt-prefill layer output available for this synchronous inspection.
+    """
+    stream = llm.create_chat_completion(
+        messages=messages,
+        max_tokens=96 if consume_stream else 1,
+        temperature=0.0,
+        stream=True,
+    )
+    try:
+        first = next(stream)
+        capture = _inspect_multimodal_layer_output(llm)
+        parts = []
+        chunks = (first,)
+        for chunk in chunks:
+            choices = chunk.get("choices") or []
+            if choices:
+                content = choices[0].get("delta", {}).get("content")
+                if isinstance(content, str):
+                    parts.append(content)
+
+        if consume_stream:
+            for chunk in stream:
+                choices = chunk.get("choices") or []
+                if choices:
+                    content = choices[0].get("delta", {}).get("content")
+                    if isinstance(content, str):
+                        parts.append(content)
+        return "".join(parts), capture
+    finally:
+        if not consume_stream:
+            stream.close()
+
 
 # Keep these selectors separate from the existing FL2VA text encoder.
 folder_paths.folder_names_and_paths["h3_ref2va_qwen_gguf"] = (
@@ -94,10 +115,11 @@ def _files(category, marker):
 
 
 class H3Ref2VAQwenVisionTest:
-    """Test Qwen3-VL image input and probe custom llama.cpp layer output.
+    """Test Qwen3-VL image input and inspect prompt-prefill layer output.
 
-    The native output probe is diagnostic only. It does not establish that
-    the returned representation is H3's official 50th-layer encoder output.
+    The custom native API does not expose its layer index. A text-only
+    baseline is used to detect additional multimodal token positions; this
+    remains a smoke test, not proof of H3-32B encoder compatibility.
     """
 
     @classmethod
@@ -205,25 +227,31 @@ class H3Ref2VAQwenVisionTest:
             verbose=False,
         )
         try:
-            result = llm.create_chat_completion(
-                messages=[
-                    {
-                        "role": "user",
-                        "content": [
-                            {
-                                "type": "image_url",
-                                "image_url": {"url": data_uri},
-                            },
-                            {"type": "text", "text": question.strip()},
-                        ],
-                    }
-                ],
-                max_tokens=96,
-                temperature=0.0,
+            image_messages = [
+                {
+                    "role": "user",
+                    "content": [
+                        {
+                            "type": "image_url",
+                            "image_url": {"url": data_uri},
+                        },
+                        {"type": "text", "text": question.strip()},
+                    ],
+                }
+            ]
+            # Capture synchronously at the first streamed token: prompt
+            # prefill has completed, but generation has not advanced the
+            # native layer-output buffer to a generated token.
+            answer, image_capture = _capture_at_prefill(
+                llm, image_messages, consume_stream=True
             )
-            # Probe the live llama.cpp context before closing it. The H3
-            # text-conditioning node uses this same custom native function.
-            layer_output_report = _inspect_multimodal_layer_output(llm)
+            # A text-only baseline distinguishes ordinary prompt tokens from
+            # additional multimodal image-token positions.
+            _, text_capture = _capture_at_prefill(
+                llm,
+                [{"role": "user", "content": question.strip()}],
+                consume_stream=False,
+            )
         finally:
             llm.close()
 
@@ -239,7 +267,7 @@ class H3Ref2VAQwenVisionTest:
                 f"Vision projector: {os.path.basename(mmproj_path)}",
                 f"Chat handler: {handler_name}",
                 "Multimodal image request: PASS",
-                *layer_output_report,
+                *capture_lines,
                 "Language-model GPU layers: 0 (mmproj backend uses its configured default)",
                 "Scope: Qwen3-VL-4B vision smoke test only.",
                 "Handler compatibility: confirmed only if this image request returns successfully.",
