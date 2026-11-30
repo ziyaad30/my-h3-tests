@@ -1,11 +1,11 @@
 """Prototype ComfyUI MODEL-chained H3 LoRA loader.
 
 Each node clones the incoming H3 ModelPatcher and attaches one validated
-Turbo adapter to that clone for Ref2V testing. The previous model and its
-chain are left untouched.
+Turbo or Mystic adapter to that clone. The previous model and its chain are
+left untouched.
 """
 
-from .h3_lora import H3LoRALoader, H3TurboLoRA
+from .h3_lora import H3LoRALoader
 from .h3_lora_stack import H3LoRAStack
 from .h3_model_loader_prototype import H3ModelPatcher_prototype
 
@@ -35,14 +35,9 @@ class H3LoRALoader_prototype:
                 "H3 Model Loader_prototype or another H3 LoRA Loader_prototype."
             )
 
-        # Reuse the unified loader's checkpoint detection and Turbo validation.
+        # Reuse the existing unified loader's checkpoint detection and strict
+        # Turbo/Mystic validation without changing either adapter implementation.
         adapter = H3LoRALoader().load_lora(lora_name, strength)[0]
-        if not isinstance(adapter, H3TurboLoRA):
-            raise TypeError(
-                "H3 LoRA Loader_prototype currently supports the Turbo adapter "
-                "for Ref2V testing. Mystic-V5 is not Ref2V-compatible; a "
-                "separate Ref2V Mystic-V5 adapter path will be added later."
-            )
 
         # ComfyUI nodes must return a new patcher, not mutate the input model.
         patched_model = model.clone()
