@@ -364,6 +364,10 @@ class H3Ref2VAQwenVisionTest:
             answer, image_capture = _capture_at_prefill(
                 llm, image_messages, consume_stream=True
             )
+            # Preserve only chunks from the multimodal request. The following
+            # text-only baseline must not be appended to its conditioning.
+            image_prompt_chunks = list(prompt_chunk_captures)
+            prompt_chunk_captures.clear()
             # A text-only baseline distinguishes ordinary prompt tokens from
             # additional multimodal image-token positions.
             _, text_capture = _capture_at_prefill(
@@ -377,6 +381,7 @@ class H3Ref2VAQwenVisionTest:
         finally:
             llm.close()
 
+        prompt_chunk_captures = image_prompt_chunks
         if not isinstance(answer, str) or not answer.strip():
             raise RuntimeError("Qwen3-VL returned no text for the image.")
 
