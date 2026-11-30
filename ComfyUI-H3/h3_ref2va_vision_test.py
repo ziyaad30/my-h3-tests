@@ -163,9 +163,9 @@ def _files(category, marker):
 class H3Ref2VAQwenVisionTest:
     """Test Qwen3-VL image input and inspect prompt-prefill layer output.
 
-    The custom native API does not expose its layer index. A text-only
-    baseline is used to detect additional multimodal token positions; this
-    remains a smoke test, not proof of H3-32B encoder compatibility.
+    Reuses the exact 4B ClipProj loader and projection used by FL2VA.
+    This test projects captured image-chunk features; it does not yet build
+    the complete Ref2VA text/image conditioning sequence or sample H3.
     """
 
     @classmethod
@@ -351,8 +351,8 @@ class H3Ref2VAQwenVisionTest:
             baseline_width = text_capture.get("width", 0)
             baseline_finite = text_capture.get("finite") is True
             patch_status = (
-                "NOT DIRECTLY IDENTIFIED by this native API; "
-                "the snapshot is not a per-image-chunk capture"
+                "NOT IDENTIFIED in this whole-prefill snapshot; "
+                "the separate per-image-chunk capture is reported below"
             )
             capture_lines = (
                 "Custom llama_get_layer_output API: PRESENT",
@@ -467,7 +467,7 @@ class H3Ref2VAQwenVisionTest:
                 *capture_lines,
                 *image_chunk_lines,
                 width_line,
-                "Ref2VA feature-width check only; layer identity and feature semantics are still unverified.",
+                "Native feature layer identity and equivalence to the ClipProj calibration tap remain unverified.",
                 "llama.cpp n_batch: 768 (raised above the observed 720-token image chunk)",
                 "Language-model GPU layers: 0 (mmproj backend uses its configured default)",
                 "Scope: Qwen3-VL-4B vision smoke test only.",
