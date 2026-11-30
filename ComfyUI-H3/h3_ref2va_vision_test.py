@@ -135,7 +135,7 @@ class H3Ref2VAQwenVisionTest:
             "Starting Qwen3-VL image smoke test with CPU model execution: %s",
             os.path.basename(model_path),
         )
-        handler = handler_class(clip_model_path=mmproj_path)
+        handler = handler_class(clip_model_path=mmproj_path, verbose=False)
         llm = Llama(
             model_path=model_path,
             chat_handler=handler,
