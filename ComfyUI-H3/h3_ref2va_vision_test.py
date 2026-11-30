@@ -2,6 +2,7 @@
 
 import base64
 import ctypes
+import gc
 from io import BytesIO
 import logging
 import os
@@ -462,10 +463,13 @@ class H3Ref2VAQwenVisionTest:
                         f"at index {chunk_index}."
                     )
         finally:
-            # Release dependent MTMD objects before the llama model/context.
-            # The handler registers mtmd_free() on its ExitStack during
-            # _init_mtmd_context(); closing only Llama leaves that native
-            # MTMD context alive and holding a reference to the freed model.
+            # Release native dependants before their owning model/context.
+            # The chat handler registers mtmd_free() on its own ExitStack;
+            # Llama owns a separate ExitStack for the GGUF model/context.
+            # Both stacks must be closed explicitly, even when native image
+            # evaluation raises an exception.
+            chunk = None
+            bitmap_array = None
             cleanup = (
                 (
                     "MTMD input chunks",
@@ -490,9 +494,19 @@ class H3Ref2VAQwenVisionTest:
                 try:
                     release()
                 except Exception:
-                    # One failed native destructor must not prevent attempts
-                    # to release the remaining model resources.
+                    # Keep attempting later destructors if one native
+                    # release fails; report every failure explicitly.
                     log.exception("Failed to release %s.", resource_name)
+
+            # Drop Python-side owners/wrappers as well as closing the native
+            # resources. This prevents the test node instance from retaining
+            # the model, handler, MTMD objects, or ctypes pointer wrappers.
+            bitmap = None
+            chunks = None
+            input_text = None
+            handler = None
+            llm = None
+            gc.collect()
 
         if not chunk_states or "image" not in chunk_kinds:
             raise RuntimeError("No image hidden-state chunk was captured for Ref2VA.")
