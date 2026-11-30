@@ -91,6 +91,8 @@ class H3Sampler:
             refs = []
         if not isinstance(refs, (list, tuple)):
             raise TypeError("H3 minimax_refs metadata must be a list or tuple.")
+        if refs and text_token_tags is None:
+            raise ValueError("Ref2VA references require minimax_token_tags in conditioning metadata.")
         text_states = entry[0]
         if not isinstance(text_states, torch.Tensor) or text_states.ndim != 3:
             raise TypeError("H3 conditioning tensor must have shape [1, tokens, 5120].")
