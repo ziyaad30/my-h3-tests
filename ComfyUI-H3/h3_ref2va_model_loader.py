@@ -214,7 +214,7 @@ def _build_inventory_report(handle):
         "Reference encoding, conditioning, token packing and sampling remain.",
         "Inspection only: no blocks instantiated and no weights decoded.",
     ])
-    return "\\n".join(lines)
+    return "\n".join(lines)
 
 
 class H3Ref2VAModelLoader:
