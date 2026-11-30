@@ -231,11 +231,19 @@ class H3Ref2VAQwenVisionTest:
         if projection_path is None:
             raise FileNotFoundError(f"Could not resolve ClipProj file: {clip_projection}")
 
-        pixels = image[0, :, :, :3].detach().float().cpu().numpy()
-        pixels = np.clip(np.rint(pixels * 255.0), 0, 255).astype(np.uint8)
-        buffer = BytesIO()
-        Image.fromarray(pixels, mode="RGB").save(buffer, format="PNG")
-        image_bytes = buffer.getvalue()
+        image_count = int(image.shape[0])
+        if image_count > 3:
+            raise ValueError(
+                f"This Ref2VA test node currently accepts 1-3 reference images; "
+                f"received {image_count}."
+            )
+        image_bytes_list = []
+        for image_index in range(image_count):
+            pixels = image[image_index, :, :, :3].detach().float().cpu().numpy()
+            pixels = np.clip(np.rint(pixels * 255.0), 0, 255).astype(np.uint8)
+            buffer = BytesIO()
+            Image.fromarray(pixels, mode="RGB").save(buffer, format="PNG")
+            image_bytes_list.append(buffer.getvalue())
 
         try:
             from llama_cpp import Llama, llama_chat_format, llama_cpp as llama_binding_local, mtmd_cpp
@@ -281,7 +289,8 @@ class H3Ref2VAQwenVisionTest:
             )
 
         log.info(
-            "Starting Qwen3-VL Ref2VA chunk capture with custom llama.cpp CPU execution: %s",
+            "Starting Qwen3-VL Ref2VA chunk capture for %d reference image(s): %s",
+            image_count,
             os.path.basename(model_path),
         )
         handler = handler_class(clip_model_path=mmproj_path, verbose=False)
@@ -299,21 +308,24 @@ class H3Ref2VAQwenVisionTest:
         chunk_kinds = []
         chunk_reports = []
         image_feature_parts = []
-        bitmap = None
+        image_chunk_count = 0
+        bitmaps = []
         chunks = None
         try:
             handler._init_mtmd_context(llm)
             if handler.mtmd_ctx is None:
                 raise RuntimeError("Qwen-VL handler did not initialize its MTMD context.")
-            bitmap = handler._create_bitmap_from_bytes(image_bytes)
+            bitmaps = [
+                handler._create_bitmap_from_bytes(image_bytes)
+                for image_bytes in image_bytes_list
+            ]
 
             media_marker = mtmd_cpp.mtmd_default_marker().decode("utf-8")
-            prompt_text = (
-                "<Picture 1>: <|vision_start|>"
-                + media_marker
-                + "<|vision_end|>"
-                + question.strip()
-            )
+            picture_prompts = [
+                f"<Picture {index + 1}>: <|vision_start|>{media_marker}<|vision_end|>"
+                for index in range(image_count)
+            ]
+            prompt_text = "\n".join(picture_prompts + [question.strip()])
             input_text = mtmd_cpp.mtmd_input_text()
             input_text.text = prompt_text.encode("utf-8")
             input_text.add_special = True
@@ -322,13 +334,15 @@ class H3Ref2VAQwenVisionTest:
             chunks = mtmd_cpp.mtmd_input_chunks_init()
             if chunks is None:
                 raise RuntimeError("mtmd_input_chunks_init returned NULL.")
-            bitmap_array = (mtmd_cpp.mtmd_bitmap_p_ctypes * 1)(bitmap)
+            bitmap_array = (
+                mtmd_cpp.mtmd_bitmap_p_ctypes * image_count
+            )(*bitmaps)
             tokenize_result = mtmd_cpp.mtmd_tokenize(
                 handler.mtmd_ctx,
                 chunks,
                 ctypes.byref(input_text),
                 bitmap_array,
-                1,
+                image_count,
             )
             if tokenize_result != 0:
                 raise RuntimeError(
@@ -402,6 +416,7 @@ class H3Ref2VAQwenVisionTest:
                     )
 
                 elif chunk_type == mtmd_cpp.MTMD_INPUT_CHUNK_TYPE_IMAGE:
+                    image_chunk_count += 1
                     count = int(mtmd_cpp.mtmd_input_chunk_get_n_tokens(chunk))
                     if count < 1:
                         raise RuntimeError(
@@ -477,11 +492,6 @@ class H3Ref2VAQwenVisionTest:
                     if chunks is not None else None,
                 ),
                 (
-                    "MTMD image bitmap",
-                    lambda: mtmd_cpp.mtmd_bitmap_free(bitmap)
-                    if bitmap is not None else None,
-                ),
-                (
                     "MTMD context",
                     handler._exit_stack.close,
                 ),
@@ -498,6 +508,15 @@ class H3Ref2VAQwenVisionTest:
                     # release fails; report every failure explicitly.
                     log.exception("Failed to release %s.", resource_name)
 
+            for bitmap_index, bitmap in enumerate(bitmaps):
+                try:
+                    mtmd_cpp.mtmd_bitmap_free(bitmap)
+                except Exception:
+                    log.exception(
+                        "Failed to release MTMD image bitmap %d.", bitmap_index + 1
+                    )
+            bitmaps.clear()
+
             # The cleanup tuple contains bound methods and lambdas that keep
             # the native owners alive; discard it before collecting.
             cleanup = None
@@ -507,13 +526,19 @@ class H3Ref2VAQwenVisionTest:
             # Drop Python-side owners/wrappers as well as closing the native
             # resources. This prevents the test node instance from retaining
             # the model, handler, MTMD objects, or ctypes pointer wrappers.
-            bitmap = None
+            bitmaps = None
+            image_bytes_list = None
             chunks = None
             input_text = None
             handler = None
             llm = None
             gc.collect()
 
+        if image_chunk_count != image_count:
+            raise RuntimeError(
+                f"MTMD produced {image_chunk_count} image chunks for "
+                f"{image_count} supplied reference images."
+            )
         if not chunk_states or "image" not in chunk_kinds:
             raise RuntimeError("No image hidden-state chunk was captured for Ref2VA.")
 
@@ -566,11 +591,13 @@ class H3Ref2VAQwenVisionTest:
         ref2va_conditioning = {
             "embeddings": sequence_embeddings.cpu().contiguous(),
             "token_tags": token_tags.cpu().contiguous(),
+            "image_count": image_count,
             "format": "H3_REF2VA_QWEN3VL_RAW_PROMPT",
         }
         report = "\n".join((
             "H3 REF2VA QWEN3-VL IMAGE TEST",
-            f"Image: {int(image.shape[1])}x{int(image.shape[2])}",
+            f"Reference images: {image_count}",
+            f"Image dimensions: {int(image.shape[1])}x{int(image.shape[2])} each",
             f"Language model: {os.path.basename(model_path)}",
             f"Vision projector: {os.path.basename(mmproj_path)}",
             "Chat handler base: Qwen25VLChatHandler (custom fork)",
@@ -646,9 +673,16 @@ class H3Ref2VAConditioning:
             raise TypeError("Expected a ComfyUI LATENT dictionary with a 'samples' tensor.")
         latent = reference_latent["samples"]
         if not isinstance(latent, torch.Tensor) or latent.ndim != 5:
-            raise TypeError("Reference VAE latent must be a 5-D tensor [1, 24, 1, H, W].")
+            raise TypeError(
+                "Reference VAE latent must be a 5-D tensor [1-3, 24, 1, H, W]."
+            )
+        expected_image_count = int(conditioning_sequence.get("image_count", 1))
+        if not 1 <= expected_image_count <= 3:
+            raise ValueError(
+                f"Ref2VA conditioning image_count must be 1-3, got {expected_image_count}."
+            )
         if (
-            latent.shape[0] != 1
+            latent.shape[0] != expected_image_count
             or latent.shape[1] != 24
             or latent.shape[2] != 1
             or latent.shape[-2] < 2
@@ -657,7 +691,9 @@ class H3Ref2VAConditioning:
             or latent.shape[-1] % 2
         ):
             raise ValueError(
-                f"Expected reference VAE latent [1, 24, 1, H, W], got {tuple(latent.shape)}."
+                f"Expected reference VAE latent [{expected_image_count}, 24, 1, H, W] "
+                f"matching the {expected_image_count} Qwen reference images, "
+                f"got {tuple(latent.shape)}."
             )
         if not bool(torch.isfinite(latent).all().item()):
             raise ValueError("Reference VAE latent contains NaN or Inf.")
@@ -668,14 +704,18 @@ class H3Ref2VAConditioning:
         metadata = {
             "pooled_output": None,
             "minimax_token_tags": tags,
-            "minimax_refs": [{"kind": "image", "latent": latent}],
+            "minimax_refs": [
+                {"kind": "image", "latent": latent[index:index + 1].contiguous()}
+                for index in range(expected_image_count)
+            ],
         }
         conditioning = [[embeddings.unsqueeze(0), metadata]]
         report = "\n".join((
             "H3 REF2VA CONDITIONING ASSEMBLY",
             f"Qwen sequence: {tuple(embeddings.shape)}",
             f"Modality tags: VIDEO=0 ({int((tags == 0).sum())}), TEXT=1 ({int((tags == 1).sum())})",
-            f"Reference VAE latent: {tuple(latent.shape)}",
+            f"Reference VAE latent batch: {tuple(latent.shape)}",
+            f"Ordered image references: {len(metadata['minimax_refs'])}",
             "Reference latent rows: ready for H3 packed-layout projection",
             "H3 sampler: not executed by this node",
         ))
