@@ -280,11 +280,50 @@ class H3Ref2VAQwenVisionTest:
                 "Qwen25VLChatHandler."
             )
 
+        class CPUQwen25VLChatHandler(handler_class):
+            """Keep MTMD vision execution on CPU, matching the CPU Llama context."""
+
+            def _init_mtmd_context(self, llama_model):
+                if self.mtmd_ctx is not None:
+                    return
+
+                ctx_params = self._mtmd_cpp.mtmd_context_params_default()
+                ctx_params.use_gpu = False
+                ctx_params.print_timings = self.verbose
+                ctx_params.n_threads = llama_model.n_threads
+                ctx_params.flash_attn_type = (
+                    llama_binding_local.LLAMA_FLASH_ATTN_TYPE_ENABLED
+                    if (
+                        llama_model.context_params.flash_attn_type
+                        == llama_binding_local.LLAMA_FLASH_ATTN_TYPE_ENABLED
+                    )
+                    else llama_binding_local.LLAMA_FLASH_ATTN_TYPE_DISABLED
+                )
+
+                self.mtmd_ctx = self._mtmd_cpp.mtmd_init_from_file(
+                    self.clip_model_path.encode(), llama_model.model, ctx_params
+                )
+                if self.mtmd_ctx is None:
+                    raise RuntimeError(
+                        f"Failed to load CPU MTMD context from: {self.clip_model_path}"
+                    )
+                if not self._mtmd_cpp.mtmd_support_vision(self.mtmd_ctx):
+                    self._mtmd_cpp.mtmd_free(self.mtmd_ctx)
+                    self.mtmd_ctx = None
+                    raise RuntimeError("The CPU MTMD context does not support vision.")
+
+                def mtmd_free():
+                    if self.mtmd_ctx is not None:
+                        self._mtmd_cpp.mtmd_free(self.mtmd_ctx)
+                        self.mtmd_ctx = None
+
+                self._exit_stack.callback(mtmd_free)
+
         log.info(
-            "Starting Qwen3-VL Ref2VA chunk capture with custom llama.cpp CPU execution: %s",
+            "Starting Qwen3-VL Ref2VA chunk capture with CPU Llama and CPU MTMD execution: %s",
             os.path.basename(model_path),
         )
-        handler = handler_class(clip_model_path=mmproj_path, verbose=False)
+        handler = CPUQwen25VLChatHandler(clip_model_path=mmproj_path, verbose=False)
         handler.DEFAULT_SYSTEM_MESSAGE = None
         llm = Llama(
             model_path=model_path,
@@ -573,7 +612,8 @@ class H3Ref2VAQwenVisionTest:
             f"Image: {int(image.shape[1])}x{int(image.shape[2])}",
             f"Language model: {os.path.basename(model_path)}",
             f"Vision projector: {os.path.basename(mmproj_path)}",
-            "Chat handler base: Qwen25VLChatHandler (custom fork)",
+            "Chat handler base: Qwen25VLChatHandler (custom fork, CPU MTMD override)",
+            "MTMD vision backend: CPU (use_gpu=False)",
             "Prompt evaluation: PASS (custom mtmd_helper_eval_chunk_single)",
             f"Ordered prompt chunks: {len(chunk_states)}",
             *chunk_reports,
