@@ -24,6 +24,7 @@ GGML_TYPE_NAMES = {
     1: "F16",
     10: "Q2_K",
     11: "Q3_K",
+    12: "Q4_K",
     30: "BF16",
 }
 
@@ -146,7 +147,7 @@ def _validate_shared_transformer_schema(gguf):
         if gguf.tensors[name].ggml_type != 1:
             raise RuntimeError(f"{name} must use F16 storage")
 
-    supported = {0, 1, 11, 30}
+    supported = {0, 1, 10, 11, 12, 30}
     unsupported = [
         f"{name}: GGML type {tensor.ggml_type}"
         for name, tensor in gguf.tensors.items()
@@ -226,7 +227,7 @@ class H3Ref2VAModelLoader:
             name
             for name in folder_paths.get_filename_list("h3_ref2va_gguf")
             if "ref2va" in os.path.basename(name).lower()
-            and "q3_k" in os.path.basename(name).lower()
+            and any(tag in os.path.basename(name).lower() for tag in ("q2_k", "q3_k", "q4_k"))
         ]
         if not checkpoint_files:
             checkpoint_files = [
