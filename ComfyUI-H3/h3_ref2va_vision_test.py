@@ -498,6 +498,12 @@ class H3Ref2VAQwenVisionTest:
                     # release fails; report every failure explicitly.
                     log.exception("Failed to release %s.", resource_name)
 
+            # The cleanup tuple contains bound methods and lambdas that keep
+            # the native owners alive; discard it before collecting.
+            cleanup = None
+            release = None
+            resource_name = None
+
             # Drop Python-side owners/wrappers as well as closing the native
             # resources. This prevents the test node instance from retaining
             # the model, handler, MTMD objects, or ctypes pointer wrappers.
