@@ -18,6 +18,7 @@ from .h3_ref2va_image_resize import H3Ref2VAImageResize
 from .h3_ref2va_vision_test import H3Ref2VAQwenVisionTest, H3Ref2VAConditioning
 from .h3_video_vae_beta import H3VideoVAEDecodeTiled
 from .h3_video_vae_encode_native import H3VideoVAEEncodeNative
+from .h3_lora_diagnostic_temp import H3LoRADiagnostic_TEMP
 
 NODE_CLASS_MAPPINGS = {
     "H3Conditioning": H3Conditioning,
@@ -39,6 +40,7 @@ NODE_CLASS_MAPPINGS = {
     "H3Ref2VAImageResize": H3Ref2VAImageResize,
     "H3Ref2VAQwenVisionTest": H3Ref2VAQwenVisionTest,
     "H3Ref2VAConditioning": H3Ref2VAConditioning,
+    "H3LoRADiagnostic_TEMP": H3LoRADiagnostic_TEMP,
 }
 
 NODE_DISPLAY_NAME_MAPPINGS = {
@@ -61,4 +63,5 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     "H3Ref2VAImageResize": "H3 Image Resize (High Quality)",
     "H3Ref2VAQwenVisionTest": "Ref2VA Qwen3-VL Vision Test",
     "H3Ref2VAConditioning": "H3 Ref2VA Conditioning",
+    "H3LoRADiagnostic_TEMP": "TEMP - H3 LoRA Compatibility Test",
 }
