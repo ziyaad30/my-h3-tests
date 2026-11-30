@@ -4,7 +4,7 @@ import torch
 
 
 class H3Ref2VAImageReferenceTest:
-    """Exercise the existing ComfyUI H3 VAE encode path for one reference image.
+    """Encode one to three Ref2VA reference images through the H3 VAE.
 
     This test covers only the visual-VAE branch. It does not implement or
     claim H3-Encoder features, Context-IR, reference packing, or sampling.
@@ -38,7 +38,11 @@ class H3Ref2VAImageReferenceTest:
             raise ValueError("Input IMAGE contains NaN or Inf.")
 
         batch, height, width, channels = (int(v) for v in image.shape)
-        # Match the package's existing native H3 VAE encode node exactly.
+        if not 1 <= batch <= 3:
+            raise ValueError(
+                f"Ref2VA Image Reference Test currently accepts 1-3 images; got {batch}."
+            )
+        # Encode the complete IMAGE batch in one call, preserving image order.
         latent = vae.encode(image[:, :, :, :3])
 
         if not isinstance(latent, torch.Tensor):
@@ -48,6 +52,16 @@ class H3Ref2VAImageReferenceTest:
             )
         if latent.numel() == 0:
             raise RuntimeError("VAE.encode returned an empty latent tensor.")
+        if latent.ndim != 5 or latent.shape[0] != batch:
+            raise RuntimeError(
+                f"Expected VAE latent batch [{batch}, 24, 1, H, W] "
+                f"with one latent per input image; got {tuple(latent.shape)}."
+            )
+        if latent.shape[1] != 24 or latent.shape[2] != 1:
+            raise RuntimeError(
+                f"Expected H3 reference latent channels/time [24, 1], "
+                f"got {tuple(latent.shape)}."
+            )
         finite = bool(torch.isfinite(latent).all().item())
         if not finite:
             raise RuntimeError("VAE reference latent contains NaN or Inf.")
@@ -56,7 +70,8 @@ class H3Ref2VAImageReferenceTest:
             (
                 "H3 REF2VA IMAGE REFERENCE TEST",
                 f"Input IMAGE: {batch}x{height}x{width}x{channels}",
-                f"VAE latent: {tuple(latent.shape)}",
+                f"VAE latent batch: {tuple(latent.shape)}",
+                f"Images encoded: {batch}",
                 f"Latent dtype/device: {latent.dtype} / {latent.device}",
                 "Latent finite check: PASS",
                 "IMAGE -> H3 VAE encode: PASS",
