@@ -18,8 +18,8 @@ from .h3_text_encoder import _load_projection
 
 log = logging.getLogger("MiniMax H3")
 
-# Official Ref2VA Qwen3-VL vision_config.out_hidden_size.
-REF2VA_QWEN3_VL_FEATURE_WIDTH = 5120
+# Qwen3-VL-4B hidden width consumed by the existing H3 ClipProj-v3.1.
+REF2VA_CLIPPROJ_INPUT_WIDTH = 2560
 
 
 def _inspect_multimodal_layer_output(llm, include_values=False):
@@ -442,18 +442,18 @@ class H3Ref2VAQwenVisionTest:
         if image_chunk_width:
             width_compatibility = (
                 "MATCH"
-                if image_chunk_width == REF2VA_QWEN3_VL_FEATURE_WIDTH
+                if image_chunk_width == REF2VA_CLIPPROJ_INPUT_WIDTH
                 else "MISMATCH"
             )
             width_line = (
-                f"Captured native feature width vs Ref2VA encoder width: "
-                f"{image_chunk_width} vs {REF2VA_QWEN3_VL_FEATURE_WIDTH} "
+                f"Captured native feature width vs ClipProj input width: "
+                f"{image_chunk_width} vs {REF2VA_CLIPPROJ_INPUT_WIDTH} "
                 f"({width_compatibility})"
             )
         else:
             width_line = (
-                "Captured native feature width vs Ref2VA encoder width: "
-                f"UNAVAILABLE (Ref2VA expects {REF2VA_QWEN3_VL_FEATURE_WIDTH})"
+                "Captured native feature width vs ClipProj input width: "
+                f"UNAVAILABLE (ClipProj expects {REF2VA_CLIPPROJ_INPUT_WIDTH})"
             )
 
         report = "\n".join(
