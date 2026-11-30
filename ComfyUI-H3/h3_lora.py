@@ -376,13 +376,7 @@ class H3LoRALoader:
             for key in keys
         )
         is_mystic = any(
-            key.startswith("diffusion_model.blocks.")
-            and any(
-                f".{target}." in key
-                for target in (
-                    "attn.qkv_proj", "attn.out_proj", "mlp.fc1", "mlp.fc2"
-                )
-            )
+            key.startswith("diffusion_model.blocks.0.attn.qkv_proj.")
             for key in keys
         )
 
