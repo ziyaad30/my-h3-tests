@@ -59,10 +59,11 @@ def _inspect_multimodal_layer_output(llm):
 
 
 def _capture_at_prefill(llm, messages, consume_stream):
-    """Inspect immediately after the first streamed token is yielded.
+    """Snapshot the native layer buffer before advancing the generation stream.
 
-    llama.cpp yields the first sampled token before evaluating it, leaving the
-    prompt-prefill layer output available for this synchronous inspection.
+    Qwen25VLChatHandler evaluates the text/image prompt chunks synchronously
+    before returning the completion iterator. Advancing that iterator performs
+    the first generation decode, which replaces the native layer-output buffer.
     """
     stream = llm.create_chat_completion(
         messages=messages,
@@ -71,8 +72,11 @@ def _capture_at_prefill(llm, messages, consume_stream):
         stream=True,
     )
     try:
-        first = next(stream)
+        # The Qwen-VL handler has completed prompt prefill by this point.
+        # Do not call next(stream) first: that advances generation and changes
+        # the native layer-output buffer.
         capture = _inspect_multimodal_layer_output(llm)
+        first = next(stream)
         parts = []
         chunks = (first,)
         for chunk in chunks:
@@ -277,26 +281,21 @@ class H3Ref2VAQwenVisionTest:
             width = image_capture.get("width", 0)
             finite = image_capture.get("finite") is True
             baseline_tokens = text_capture.get("tokens", 0)
-            if (
-                finite
-                and text_capture.get("finite") is True
-                and image_tokens > baseline_tokens
-            ):
-                patch_status = (
-                    "MORE MULTIMODAL TOKENS THAN TEXT-ONLY BASELINE "
-                    "(image tokens likely included; not individually identified)"
-                )
-            elif finite and text_capture.get("finite") is True:
-                patch_status = "NOT DISTINGUISHED FROM TEXT-ONLY BASELINE"
-            else:
-                patch_status = "NOT VERIFIED (invalid or non-finite capture)"
+            baseline_width = text_capture.get("width", 0)
+            baseline_finite = text_capture.get("finite") is True
+            patch_status = (
+                "NOT DIRECTLY IDENTIFIED by this native API; "
+                "the snapshot is not a per-image-chunk capture"
+            )
             capture_lines = (
                 "Custom llama_get_layer_output API: PRESENT",
-                f"Image prefill capture: {image_tokens} tokens x {width} features",
-                f"Image prefill finite: {'PASS' if finite else 'FAIL'}",
-                f"Text-only baseline: {baseline_tokens} tokens",
+                f"Last prompt decode snapshot: {image_tokens} tokens x {width} features",
+                f"Prompt snapshot finite: {'PASS' if finite else 'FAIL'}",
+                f"Text-only last decode snapshot: {baseline_tokens} tokens x {baseline_width} features",
+                f"Text-only snapshot finite: {'PASS' if baseline_finite else 'FAIL'}",
                 "Layer index: NOT EXPOSED by this native API",
                 f"Image patch tokens: {patch_status}",
+                "Capture scope: latest native decode only; earlier prompt chunks may not be retained.",
             )
 
         report = "\n".join(
