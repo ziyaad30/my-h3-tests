@@ -355,6 +355,11 @@ def _encode_ref2va_qwen3vl(
         original_create_completion = llm.create_completion
 
         def capture_text_eval(tokens, *args, **kwargs):
+            if len(tokens) > int(llm.n_batch):
+                raise ValueError(
+                    f"An H3 text segment has {len(tokens)} tokens, exceeding "
+                    f"llama.cpp n_batch={llm.n_batch}; shorten the prompt."
+                )
             before = int(llm.n_tokens)
             result = original_eval(tokens, *args, **kwargs)
             after = int(llm.n_tokens)
