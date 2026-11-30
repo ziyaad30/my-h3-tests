@@ -529,8 +529,8 @@ class H3Ref2VAQwenVisionTest:
                 "Native feature layer identity and equivalence to the ClipProj calibration tap remain unverified.",
                 "llama.cpp n_batch: 768 (raised above the observed 720-token image chunk)",
                 "Language-model GPU layers: 0 (mmproj backend uses its configured default)",
-                "Scope: Qwen3-VL-4B vision smoke test only.",
-                "Handler compatibility: confirmed only if this image request returns successfully.",
+                "Scope: raw H3 Ref2VA Qwen3-VL prompt encoding and ClipProj sequence assembly.",
+                "Qwen-VL mmproj image path: confirmed by successful image request.",
                 *projection_report,
                 "Scope: raw Ref2VA text/image sequence and modality tags are assembled; "
                 "sampler integration and reference-specific position/timestep handling remain.",
@@ -644,3 +644,84 @@ class H3Ref2VAQwenVisionTest:
             projected_image_features,
             ref2va_conditioning,
         )
+
+
+
+class H3Ref2VAConditioning:
+    """Combine Qwen vision/text embeddings with the matching H3 VAE reference latent."""
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {
+            "required": {
+                "conditioning_sequence": ("H3_REF2VA_CONDITIONING",),
+                "reference_latent": ("LATENT",),
+            }
+        }
+
+    RETURN_TYPES = ("CONDITIONING", "STRING")
+    RETURN_NAMES = ("conditioning", "report")
+    FUNCTION = "assemble"
+    CATEGORY = "MiniMax H3/Ref2VA"
+    TITLE = "H3 Ref2VA Conditioning"
+
+    @torch.inference_mode()
+    def assemble(self, conditioning_sequence, reference_latent):
+        if not isinstance(conditioning_sequence, dict):
+            raise TypeError("Expected the Ref2VA conditioning sequence output.")
+        if conditioning_sequence.get("format") != "H3_REF2VA_QWEN3VL_RAW_PROMPT":
+            raise ValueError("Unsupported or missing Ref2VA conditioning sequence format.")
+
+        embeddings = conditioning_sequence.get("embeddings")
+        token_tags = conditioning_sequence.get("token_tags")
+        if not isinstance(embeddings, torch.Tensor) or embeddings.ndim != 2:
+            raise TypeError("Ref2VA embeddings must be a [tokens, 5120] tensor.")
+        if embeddings.shape[0] < 1 or embeddings.shape[1] != 5120:
+            raise ValueError(
+                f"Expected Ref2VA embeddings [tokens, 5120], got {tuple(embeddings.shape)}."
+            )
+        if not bool(torch.isfinite(embeddings).all().item()):
+            raise ValueError("Ref2VA Qwen embeddings contain NaN or Inf.")
+
+        token_tags = torch.as_tensor(token_tags, dtype=torch.long).detach().cpu().reshape(-1)
+        if token_tags.numel() != embeddings.shape[0]:
+            raise ValueError("Ref2VA token-tag count does not match embedding count.")
+        if not bool(torch.all((token_tags == 0) | (token_tags == 1)).item()):
+            raise ValueError("Ref2VA token tags must contain only VIDEO=0 or TEXT=1.")
+
+        if not isinstance(reference_latent, dict) or "samples" not in reference_latent:
+            raise TypeError("Expected a ComfyUI LATENT dictionary with a 'samples' tensor.")
+        latent = reference_latent["samples"]
+        if not isinstance(latent, torch.Tensor) or latent.ndim != 5:
+            raise TypeError("Reference VAE latent must be a 5-D tensor [1, 24, 1, H, W].")
+        if (
+            latent.shape[0] != 1
+            or latent.shape[1] != 24
+            or latent.shape[2] != 1
+            or latent.shape[-2] < 2
+            or latent.shape[-1] < 2
+        ):
+            raise ValueError(
+                f"Expected reference VAE latent [1, 24, 1, H, W], got {tuple(latent.shape)}."
+            )
+        if not bool(torch.isfinite(latent).all().item()):
+            raise ValueError("Reference VAE latent contains NaN or Inf.")
+
+        latent = latent.detach().to(device="cpu", dtype=torch.float32).contiguous()
+        embeddings = embeddings.detach().to(device="cpu", dtype=torch.float32).contiguous()
+        tags = token_tags.contiguous()
+        metadata = {
+            "pooled_output": None,
+            "minimax_token_tags": tags,
+            "minimax_refs": [{"kind": "image", "latent": latent}],
+        }
+        conditioning = [[embeddings.unsqueeze(0), metadata]]
+        report = "\\n".join((
+            "H3 REF2VA CONDITIONING ASSEMBLY",
+            f"Qwen sequence: {tuple(embeddings.shape)}",
+            f"Modality tags: VIDEO=0 ({int((tags == 0).sum())}), TEXT=1 ({int((tags == 1).sum())})",
+            f"Reference VAE latent: {tuple(latent.shape)}",
+            "Reference latent rows: ready for H3 packed-layout projection",
+            "H3 sampler: not executed by this node",
+        ))
+        return (conditioning, report)
