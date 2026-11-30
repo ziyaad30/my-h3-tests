@@ -211,13 +211,6 @@ class H3Ref2VAQwenVisionTest:
             )
         if image.shape[0] < 1 or not bool(torch.isfinite(image).all().item()):
             raise ValueError("IMAGE must contain at least one finite image.")
-
-        model_path = folder_paths.get_full_path("h3_ref2va_qwen_gguf", qwen_model)
-        mmproj_path = folder_paths.get_full_path("h3_ref2va_mmproj_gguf", mmproj_model)
-        if model_path is None:
-            raise FileNotFoundError(f"Could not resolve Qwen3-VL GGUF: {qwen_model}")
-        if mmproj_path is None:
-            raise FileNotFoundError(f"Could not resolve Qwen3-VL mmproj: {mmproj_model}")
         if not question.strip():
             raise ValueError("Question cannot be empty.")
         if clip_projection.startswith("<put "):
@@ -226,37 +219,63 @@ class H3Ref2VAQwenVisionTest:
                 "mmh3-4b-ClipProj-v3.1.safetensors in "
                 "ComfyUI/models/clip_projections and refresh ComfyUI."
             )
-        projection_path = folder_paths.get_full_path(
-            "clip_projections", clip_projection
-        )
-        if projection_path is None:
-            raise FileNotFoundError(
-                f"Could not resolve ClipProj file: {clip_projection}"
-            )
 
-        # Use the first image in the IMAGE batch; encode through the normal
-        # Qwen3-VL chat handler so the mmproj is actually exercised.
+        model_path = folder_paths.get_full_path("h3_ref2va_qwen_gguf", qwen_model)
+        mmproj_path = folder_paths.get_full_path("h3_ref2va_mmproj_gguf", mmproj_model)
+        projection_path = folder_paths.get_full_path("clip_projections", clip_projection)
+        if model_path is None:
+            raise FileNotFoundError(f"Could not resolve Qwen3-VL GGUF: {qwen_model}")
+        if mmproj_path is None:
+            raise FileNotFoundError(f"Could not resolve Qwen3-VL mmproj: {mmproj_model}")
+        if projection_path is None:
+            raise FileNotFoundError(f"Could not resolve ClipProj file: {clip_projection}")
+
         pixels = image[0, :, :, :3].detach().float().cpu().numpy()
         pixels = np.clip(np.rint(pixels * 255.0), 0, 255).astype(np.uint8)
         buffer = BytesIO()
         Image.fromarray(pixels, mode="RGB").save(buffer, format="PNG")
-        data_uri = "data:image/png;base64," + base64.b64encode(
-            buffer.getvalue()
-        ).decode("ascii")
+        image_bytes = buffer.getvalue()
 
         try:
-            from llama_cpp import Llama
-            from llama_cpp import llama_chat_format
+            from llama_cpp import Llama, llama_chat_format, mtmd_cpp
         except ImportError as exc:
             raise RuntimeError(
-                "Could not import llama_cpp or llama_chat_format from the "
-                "installed llama-cpp-python package."
+                "The installed llama-cpp-python package does not expose "
+                "Llama, llama_chat_format, and mtmd_cpp."
             ) from exc
 
-        # Prefer a native Qwen3-VL handler when the installed fork provides
-        # one. Some builds expose Qwen25VLChatHandler instead; try it as a
-        # runtime compatibility candidate, but do not assume it supports
-        # Qwen3-VL until the actual image request succeeds.
+        required_mtmd_api = (
+            "mtmd_input_text",
+            "mtmd_input_chunks_init",
+            "mtmd_input_chunks_free",
+            "mtmd_input_chunks_size",
+            "mtmd_input_chunks_get",
+            "mtmd_input_chunk_get_type",
+            "mtmd_input_chunk_get_tokens_text",
+            "mtmd_input_chunk_get_n_tokens",
+            "mtmd_tokenize",
+            "mtmd_encode_chunk",
+            "mtmd_get_output_embd",
+            "mtmd_helper_decode_image_chunk",
+            "mtmd_helper_post_decode_callback",
+            "mtmd_helper_embd_batch",
+            "mtmd_bitmap_p_ctypes",
+            "mtmd_bitmap_free",
+        )
+        missing_api = [name for name in required_mtmd_api if not hasattr(mtmd_cpp, name)]
+        if missing_api:
+            raise RuntimeError(
+                "The installed llama-cpp-python mtmd binding is missing the "
+                "native per-image-decode callback API required for Ref2VA "
+                "capture: " + ", ".join(missing_api)
+            )
+        if getattr(llama_binding, "llama_get_layer_output", None) is None:
+            raise RuntimeError(
+                "The installed llama.cpp binding does not expose "
+                "llama_get_layer_output; calibrated Qwen hidden-state capture "
+                "cannot run."
+            )
+
         handler_class = None
         handler_name = None
         for candidate in ("Qwen3VLChatHandler", "Qwen25VLChatHandler"):
@@ -265,361 +284,324 @@ class H3Ref2VAQwenVisionTest:
                 handler_class = candidate_class
                 handler_name = candidate
                 break
-
         if handler_class is None:
-            available = [
-                name for name in dir(llama_chat_format)
-                if "VL" in name and "ChatHandler" in name
-            ]
             raise RuntimeError(
-                "No Qwen-VL chat handler is exposed by the installed "
-                "llama_cpp build. Checked Qwen3VLChatHandler and "
-                "Qwen25VLChatHandler. Available VL handlers: "
-                + (", ".join(available) if available else "none")
+                "No Qwen3-VL-compatible chat handler is exposed by the "
+                "installed llama_cpp build."
             )
 
         log.info(
-            "Starting Qwen3-VL image smoke test with CPU model execution: %s",
+            "Starting Qwen3-VL Ref2VA prompt capture with CPU model execution: %s",
             os.path.basename(model_path),
         )
         handler = handler_class(clip_model_path=mmproj_path, verbose=False)
-        # H3 uses raw prompt text, not the Qwen chat template. Keep the
-        # vision delimiters explicit so their token positions can be tagged.
         handler.DEFAULT_SYSTEM_MESSAGE = None
-        handler.CHAT_FORMAT = (
-            "{% for message in messages %}"
-            "{% if message['role'] == 'user' %}"
-            "{% for content in message['content'] %}"
-            "{% if content['type'] == 'image_url' %}"
-            "<Picture 1>: <|vision_start|>{{ content['image_url']['url'] }}<|vision_end|>"
-            "{% elif content['type'] == 'text' %}"
-            "{{ content['text'] }}"
-            "{% endif %}"
-            "{% endfor %}"
-            "{% endif %}"
-            "{% endfor %}"
-        )
         llm = Llama(
             model_path=model_path,
             chat_handler=handler,
             n_ctx=4096,
-            # Keep the full 720-token image chunk within one native decode.
-            # The previous 512 setting produced a 208-token final-batch snapshot.
             n_batch=768,
             n_gpu_layers=0,
             verbose=False,
         )
-        # Do not wrap handler._mtmd_cpp: it is a native extension module,
-        # and proxying its chunk evaluator can trigger access violations.
-        prompt_chunk_captures = []
+
+        chunk_states = []
+        chunk_kinds = []
+        chunk_reports = []
+        image_feature_parts = []
+        callback_errors = []
+        bitmap = None
+        chunks = None
         try:
-            image_messages = [
-                {
-                    "role": "user",
-                    "content": [
-                        {
-                            "type": "image_url",
-                            "image_url": {"url": data_uri},
-                        },
-                        {"type": "text", "text": question.strip()},
-                    ],
-                }
-            ]
-            # Capture synchronously at the first streamed token: prompt
-            # prefill has completed, but generation has not advanced the
-            # native layer-output buffer to a generated token.
-            answer, image_capture = _capture_at_prefill(
-                llm, image_messages, consume_stream=True
-            )
-            # Preserve only chunks from the multimodal request. The following
-            # text-only baseline must not be appended to its conditioning.
-            # A text-only baseline distinguishes ordinary prompt tokens from
-            # additional multimodal image-token positions.
-            _, text_capture = _capture_at_prefill(
-                llm,
-                [{
-                    "role": "user",
-                    "content": [{"type": "text", "text": question.strip()}],
-                }],
-                consume_stream=False,
-            )
-        finally:
-            llm.close()
+            handler._init_mtmd_context(llm)
+            if handler.mtmd_ctx is None:
+                raise RuntimeError("Qwen-VL handler did not initialize its MTMD context.")
 
-        answer_text_available = isinstance(answer, str) and bool(answer.strip())
-        if not answer_text_available:
-            # This node diagnoses multimodal prompt evaluation and hidden
-            # states; generated natural-language text is not a success
-            # criterion. Some handlers/models legitimately yield no text.
-            answer = "[Image request completed; Qwen returned no generated text.]"
+            bitmap = handler._create_bitmap_from_bytes(image_bytes)
+            if bitmap is None:
+                raise RuntimeError("Qwen-VL could not create an MTMD bitmap from IMAGE.")
 
-        if not image_capture.get("available"):
-            capture_lines = (
-                "Custom llama_get_layer_output API: NOT AVAILABLE",
-                "Prefill capture: NOT TESTED",
-                "Layer index: NOT EXPOSED",
-                "Image patch tokens: NOT VERIFIED",
+            media_marker = mtmd_cpp.mtmd_default_marker().decode("utf-8")
+            # Match the raw H3 Ref2VA prompt layout: no chat/system wrapper.
+            prompt_text = (
+                "<Picture 1>: <|vision_start|>"
+                + media_marker
+                + "<|vision_end|>"
+                + question.strip()
             )
-        elif image_capture.get("error"):
-            capture_lines = (
-                "Custom llama_get_layer_output API: PRESENT",
-                f"Prefill capture: ERROR ({image_capture['error']})",
-                "Layer index: NOT EXPOSED",
-                "Image patch tokens: NOT VERIFIED",
-            )
-        else:
-            image_tokens = image_capture.get("tokens", 0)
-            width = image_capture.get("width", 0)
-            finite = image_capture.get("finite") is True
-            baseline_tokens = text_capture.get("tokens", 0)
-            baseline_width = text_capture.get("width", 0)
-            baseline_finite = text_capture.get("finite") is True
-            patch_status = (
-                "NOT IDENTIFIED in this whole-prefill snapshot; "
-                "the separate per-image-chunk capture is reported below"
-            )
-            capture_lines = (
-                "Custom llama_get_layer_output API: PRESENT",
-                f"Last prompt decode snapshot: {image_tokens} tokens x {width} features",
-                f"Prompt snapshot finite: {'PASS' if finite else 'FAIL'}",
-                f"Text-only last decode snapshot: {baseline_tokens} tokens x {baseline_width} features",
-                f"Text-only snapshot finite: {'PASS' if baseline_finite else 'FAIL'}",
-                "Layer index: NOT EXPOSED by this native API",
-                f"Image patch tokens: {patch_status}",
-                "Capture scope: latest native decode only; earlier prompt chunks may not be retained.",
-            )
+            input_text = mtmd_cpp.mtmd_input_text()
+            prompt_bytes = prompt_text.encode("utf-8")
+            input_text.text = prompt_bytes
+            input_text.text_len = len(prompt_bytes)
+            input_text.add_special = True
+            input_text.parse_special = True
 
-        image_chunk_captures = [
-            chunk for chunk in prompt_chunk_captures if chunk["kind"] == "image"
-        ]
-        projected_image_features = None
-        projection_report = (
-            f"ClipProj: {os.path.basename(projection_path)}",
-            "ClipProj projection: NOT RUN (no image-chunk hidden states captured)",
-        )
-        if image_chunk_captures:
-            last_image_chunk = image_chunk_captures[-1]
-            image_chunk_snapshot = last_image_chunk["snapshot"]
-            if image_chunk_snapshot.get("error"):
-                image_chunk_lines = (
-                    f"Image chunks captured: {len(image_chunk_captures)}",
-                    f"Last image chunk input tokens: {last_image_chunk['chunk_tokens']}",
-                    f"Image-chunk layer snapshot: ERROR ({image_chunk_snapshot['error']})",
+            chunks = mtmd_cpp.mtmd_input_chunks_init()
+            if chunks is None:
+                raise RuntimeError("mtmd_input_chunks_init returned NULL.")
+            bitmap_array = (mtmd_cpp.mtmd_bitmap_p_ctypes * 1)(bitmap)
+            tokenize_result = mtmd_cpp.mtmd_tokenize(
+                handler.mtmd_ctx,
+                chunks,
+                ctypes.byref(input_text),
+                bitmap_array,
+                1,
+            )
+            if tokenize_result != 0:
+                raise RuntimeError(
+                    f"mtmd_tokenize failed with error code {tokenize_result}."
                 )
-            else:
-                image_chunk_lines = (
-                    f"Image chunks captured: {len(image_chunk_captures)}",
-                    f"Last image chunk input tokens: {last_image_chunk['chunk_tokens']}",
-                    "Last image chunk native snapshot: "
-                    f"{image_chunk_snapshot.get('tokens', 0)} tokens x "
-                    f"{image_chunk_snapshot.get('width', 0)} features",
-                    "Last image chunk snapshot finite: "
-                    f"{'PASS' if image_chunk_snapshot.get('finite') is True else 'FAIL/UNAVAILABLE'}",
-                    "Image-chunk scope: snapshot taken immediately after the image helper returns; "
-                    "if the helper uses multiple native decodes, this is only its final decode.",
+
+            llm.reset()
+            llm._ctx.kv_cache_clear()
+            llm.n_tokens = 0
+            n_chunks = int(mtmd_cpp.mtmd_input_chunks_size(chunks))
+            if n_chunks < 3:
+                raise RuntimeError(
+                    "MTMD did not split the raw Ref2VA prompt into text/image/text "
+                    f"chunks; it returned {n_chunks} chunk(s)."
                 )
-                raw_image_features = image_chunk_snapshot.get("values")
-                if (
-                    isinstance(raw_image_features, torch.Tensor)
-                    and image_chunk_snapshot.get("finite") is True
-                    and raw_image_features.ndim == 2
-                    and raw_image_features.shape[1] == 2560
-                ):
-                    projection = _load_ref2va_projection(projection_path)
-                    matrix, mean_in, std_in, mean_out, std_out, sink_out = projection
-                    normalized = (raw_image_features.float() - mean_in) / std_in
-                    projected_image_features = (
-                        (normalized @ matrix) * std_out + mean_out
-                    ).contiguous().cpu()
-                    del projection, matrix, mean_in, std_in, mean_out, std_out, sink_out
-                    if (
-                        projected_image_features.shape
-                        != (raw_image_features.shape[0], 5120)
-                        or not bool(torch.isfinite(projected_image_features).all().item())
-                    ):
+
+            for chunk_index in range(n_chunks):
+                chunk = mtmd_cpp.mtmd_input_chunks_get(chunks, chunk_index)
+                if chunk is None:
+                    raise RuntimeError(f"MTMD returned a null prompt chunk at index {chunk_index}.")
+                chunk_type = int(mtmd_cpp.mtmd_input_chunk_get_type(chunk))
+
+                if chunk_type == mtmd_cpp.MTMD_INPUT_CHUNK_TYPE_TEXT:
+                    token_count = ctypes.c_size_t(0)
+                    tokens_ptr = mtmd_cpp.mtmd_input_chunk_get_tokens_text(
+                        chunk, ctypes.byref(token_count)
+                    )
+                    count = int(token_count.value)
+                    if count < 1:
                         raise RuntimeError(
-                            "ClipProj produced invalid image features: "
-                            f"{tuple(projected_image_features.shape)}"
+                            f"Text prompt chunk {chunk_index + 1} contains no tokens."
                         )
-                    projection_report = (
-                        f"ClipProj: {os.path.basename(projection_path)}",
-                        "ClipProj input: 2560 features (Qwen3-VL-4B)",
-                        "ClipProj output: "
-                        f"{tuple(projected_image_features.shape)}",
-                        "ClipProj projection: PASS (same W/statistics as H3 FL2VA encoder)",
-                        "sink_out: deliberately not applied to this isolated image chunk; "
-                        "it belongs at the first position of the complete conditioning sequence.",
+                    tokens = [int(tokens_ptr[i]) for i in range(count)]
+                    if llm.n_tokens + count > llm.n_ctx():
+                        raise RuntimeError(
+                            f"Ref2VA prompt exceeds n_ctx: {llm.n_tokens + count} > {llm.n_ctx()}."
+                        )
+
+                    captured_batches = []
+                    for offset in range(0, count, llm.n_batch):
+                        token_batch = tokens[offset:offset + llm.n_batch]
+                        llm.eval(token_batch)
+                        snapshot = _inspect_multimodal_layer_output(
+                            llm, include_values=True
+                        )
+                        values = snapshot.get("values")
+                        if (
+                            not isinstance(values, torch.Tensor)
+                            or snapshot.get("finite") is not True
+                            or values.ndim != 2
+                            or values.shape[0] != len(token_batch)
+                            or values.shape[1] != REF2VA_CLIPPROJ_INPUT_WIDTH
+                        ):
+                            raise RuntimeError(
+                                "Text chunk hidden-state capture failed at "
+                                f"chunk {chunk_index + 1}: expected "
+                                f"{len(token_batch)}x{REF2VA_CLIPPROJ_INPUT_WIDTH}, "
+                                f"got {tuple(values.shape) if isinstance(values, torch.Tensor) else snapshot}."
+                            )
+                        captured_batches.append(values.float().contiguous())
+                    chunk_values = torch.cat(captured_batches, dim=0)
+                    if chunk_values.shape[0] != count:
+                        raise RuntimeError(
+                            f"Text chunk {chunk_index + 1} capture count mismatch: "
+                            f"{chunk_values.shape[0]} != {count}."
+                        )
+                    chunk_states.append(chunk_values)
+                    chunk_kinds.append("text")
+                    chunk_reports.append(
+                        f"Prompt chunk {chunk_index + 1}: TEXT, {count} tokens captured"
+                    )
+
+                elif chunk_type == mtmd_cpp.MTMD_INPUT_CHUNK_TYPE_IMAGE:
+                    count = int(mtmd_cpp.mtmd_input_chunk_get_n_tokens(chunk))
+                    if count < 1:
+                        raise RuntimeError(
+                            f"Image prompt chunk {chunk_index + 1} contains no tokens."
+                        )
+                    if llm.n_tokens + count > llm.n_ctx():
+                        raise RuntimeError(
+                            f"Ref2VA prompt exceeds n_ctx: {llm.n_tokens + count} > {llm.n_ctx()}."
+                        )
+
+                    encode_result = int(mtmd_cpp.mtmd_encode_chunk(handler.mtmd_ctx, chunk))
+                    if encode_result != 0:
+                        raise RuntimeError(
+                            f"mtmd_encode_chunk failed for image chunk {chunk_index + 1}: "
+                            f"error code {encode_result}."
+                        )
+                    encoded_embeddings = mtmd_cpp.mtmd_get_output_embd(handler.mtmd_ctx)
+                    if encoded_embeddings is None:
+                        raise RuntimeError("mtmd_get_output_embd returned NULL after image encoding.")
+
+                    image_batches = []
+                    callback_errors.clear()
+
+                    @mtmd_cpp.mtmd_helper_post_decode_callback
+                    def capture_after_image_decode(batch_ptr, _user_data):
+                        try:
+                            batch = batch_ptr.contents
+                            snapshot = _inspect_multimodal_layer_output(
+                                llm, include_values=True
+                            )
+                            values = snapshot.get("values")
+                            if (
+                                not isinstance(values, torch.Tensor)
+                                or snapshot.get("finite") is not True
+                                or values.ndim != 2
+                                or values.shape[0] != int(batch.n_tokens)
+                                or values.shape[1] != REF2VA_CLIPPROJ_INPUT_WIDTH
+                            ):
+                                callback_errors.append(
+                                    "Native post-decode hidden-state snapshot did not "
+                                    f"match callback batch ({int(batch.n_tokens)} tokens): "
+                                    f"{tuple(values.shape) if isinstance(values, torch.Tensor) else snapshot}"
+                                )
+                                return 1
+                            image_batches.append(values.float().contiguous())
+                            return 0
+                        except Exception as exc:
+                            callback_errors.append(f"{type(exc).__name__}: {exc}")
+                            return 1
+
+                    new_n_past = llama_binding.llama_pos(0)
+                    decode_result = int(mtmd_cpp.mtmd_helper_decode_image_chunk(
+                        handler.mtmd_ctx,
+                        llm._ctx.ctx,
+                        chunk,
+                        encoded_embeddings,
+                        llama_binding.llama_pos(llm.n_tokens),
+                        llama_binding.llama_seq_id(0),
+                        llm.n_batch,
+                        ctypes.byref(new_n_past),
+                        capture_after_image_decode,
+                        None,
+                    ))
+                    if callback_errors:
+                        raise RuntimeError(
+                            "Image post-decode callback could not capture Qwen "
+                            "hidden states: " + "; ".join(callback_errors)
+                        )
+                    if decode_result != 0:
+                        raise RuntimeError(
+                            f"mtmd_helper_decode_image_chunk failed for image chunk "
+                            f"{chunk_index + 1}: error code {decode_result}."
+                        )
+                    if not image_batches:
+                        raise RuntimeError(
+                            "mtmd_helper_decode_image_chunk completed without invoking "
+                            "the post-decode callback."
+                        )
+                    chunk_values = torch.cat(image_batches, dim=0)
+                    if chunk_values.shape != (count, REF2VA_CLIPPROJ_INPUT_WIDTH):
+                        raise RuntimeError(
+                            f"Image chunk capture shape mismatch: expected "
+                            f"({count}, {REF2VA_CLIPPROJ_INPUT_WIDTH}), got "
+                            f"{tuple(chunk_values.shape)}."
+                        )
+                    chunk_states.append(chunk_values)
+                    chunk_kinds.append("image")
+                    image_feature_parts.append(chunk_values)
+                    llm.n_tokens = int(new_n_past.value)
+                    chunk_reports.append(
+                        f"Prompt chunk {chunk_index + 1}: IMAGE, {count} tokens captured "
+                        f"in {len(image_batches)} native decode batch(es)"
                     )
                 else:
-                    projection_report = (
-                        f"ClipProj: {os.path.basename(projection_path)}",
-                        "ClipProj projection: NOT RUN (image snapshot is not finite 2560-wide features)",
+                    raise RuntimeError(
+                        f"Unsupported MTMD prompt chunk type {chunk_type} at index {chunk_index}."
                     )
-        else:
-            image_chunk_lines = (
-                "Image chunks captured: 0",
-                "Image-chunk native snapshot: NOT CAPTURED",
-            )
+        finally:
+            if chunks is not None:
+                mtmd_cpp.mtmd_input_chunks_free(chunks)
+            if bitmap is not None:
+                mtmd_cpp.mtmd_bitmap_free(bitmap)
+            llm.close()
 
-        image_chunk_width = 0
-        if image_chunk_captures:
-            image_chunk_width = int(
-                image_chunk_captures[-1]["snapshot"].get("width", 0) or 0
-            )
-        if image_chunk_width:
-            width_compatibility = (
-                "MATCH"
-                if image_chunk_width == REF2VA_CLIPPROJ_INPUT_WIDTH
-                else "MISMATCH"
-            )
-            width_line = (
-                f"Captured native feature width vs ClipProj input width: "
-                f"{image_chunk_width} vs {REF2VA_CLIPPROJ_INPUT_WIDTH} "
-                f"({width_compatibility})"
-            )
-        else:
-            width_line = (
-                "Captured native feature width vs ClipProj input width: "
-                f"UNAVAILABLE (ClipProj expects {REF2VA_CLIPPROJ_INPUT_WIDTH})"
-            )
-
-        report = "\n".join(
-            (
-                "H3 REF2VA QWEN3-VL IMAGE TEST",
-                f"Image: {int(image.shape[1])}x{int(image.shape[2])}",
-                f"Language model: {os.path.basename(model_path)}",
-                f"Vision projector: {os.path.basename(mmproj_path)}",
-                f"Chat handler: {handler_name}",
-                "Multimodal image request: PASS",
-                f"Generated response text: {'AVAILABLE' if answer_text_available else 'EMPTY (non-fatal for this feature diagnostic)'}",
-                *capture_lines,
-                *image_chunk_lines,
-                width_line,
-                "Native feature layer identity and equivalence to the ClipProj calibration tap remain unverified.",
-                "llama.cpp n_batch: 768 (raised above the observed 720-token image chunk)",
-                "Language-model GPU layers: 0 (mmproj backend uses its configured default)",
-                "Scope: Qwen3-VL image-request smoke test and native whole-prefill snapshot only.",
-                "Qwen-VL mmproj image path: request returned without an exception; image-token features are not yet captured.",
-                *projection_report,
-                "Ordered per-chunk Qwen hidden-state capture: NOT IMPLEMENTED.",
-                "ClipProj sequence projection and VIDEO/TEXT modality-tag assembly: NOT IMPLEMENTED.",
-                "H3 Ref2VA conditioning and sampler integration: NOT IMPLEMENTED.",
-                "End-to-end Ref2VA generation has not been run.",
-            )
-        )
-        if projected_image_features is None:
-            # Do not emit a successful-looking node output with a None
-            # conditioning sequence. This diagnostic currently has no
-            # ordered per-chunk hidden-state capture, so Ref2VA conditioning
-            # cannot be assembled from the whole-prefill snapshot.
-            raise RuntimeError(
-                "Qwen3-VL image request completed, but Ref2VA conditioning "
-                "was NOT produced: ordered per-chunk hidden-state capture "
-                "is unavailable. The whole-prefill snapshot is diagnostic "
-                "only and cannot be used as the Ref2VA token sequence. "
-                "See the node report details above; no ClipProj sequence "
-                "or modality tags were generated."
-            )
-
-        # Reconstruct the complete H3 prompt sequence from the ordered native
-        # mtmd chunks. Refuse partial snapshots: a final-decode-only buffer
-        # cannot safely be concatenated into conditioning.
-        ref2va_conditioning = None
-        sequence_lines = [
-            "H3 Ref2VA prompt format: raw text (no chat/system template)",
-            "Vision delimiters: <|vision_start|> and <|vision_end|>",
-        ]
-        chunk_states = []
-        chunk_tags = []
-        chunks_valid = bool(prompt_chunk_captures)
-        for chunk_index, chunk in enumerate(prompt_chunk_captures):
-            snapshot = chunk["snapshot"]
-            values = snapshot.get("values")
-            if (
-                not isinstance(values, torch.Tensor)
-                or snapshot.get("finite") is not True
-                or values.ndim != 2
-                or values.shape[1] != REF2VA_CLIPPROJ_INPUT_WIDTH
-                or values.shape[0] != chunk["chunk_tokens"]
-            ):
-                chunks_valid = False
-                sequence_lines.append(
-                    f"Prompt chunk {chunk_index + 1} ({chunk['kind']}): "
-                    f"NOT USABLE (input={chunk['chunk_tokens']}, "
-                    f"snapshot={snapshot.get('tokens', 0)} x "
-                    f"{snapshot.get('width', 0)})"
+        if not chunk_states or "image" not in chunk_kinds:
+            raise RuntimeError("No image hidden-state chunk was captured for Ref2VA.")
+        raw_sequence = torch.cat(chunk_states, dim=0).float().contiguous()
+        token_tags = torch.cat(
+            [
+                torch.full(
+                    (state.shape[0],),
+                    0 if kind == "image" else 1,
+                    dtype=torch.long,
                 )
-                break
-            chunk_states.append(values.float().contiguous())
-            chunk_tags.append(torch.full(
-                (values.shape[0],),
-                0 if chunk["kind"] == "image" else 1,
-                dtype=torch.long,
-            ))
-            sequence_lines.append(
-                f"Prompt chunk {chunk_index + 1}: {chunk['kind']} "
-                f"{values.shape[0]} tokens"
-            )
+                for state, kind in zip(chunk_states, chunk_kinds)
+            ],
+            dim=0,
+        )
+        # Include <|vision_start|> and <|vision_end|> in the VIDEO modality span.
+        for index, kind in enumerate(chunk_kinds):
+            if kind != "image":
+                continue
+            if index > 0 and chunk_kinds[index - 1] == "text":
+                token_tags[sum(s.shape[0] for s in chunk_states[:index]) - 1] = 0
+            if index + 1 < len(chunk_kinds) and chunk_kinds[index + 1] == "text":
+                token_tags[sum(s.shape[0] for s in chunk_states[:index + 1])] = 0
 
-        if chunks_valid and chunk_states:
-            # The text chunks immediately around an image contain the
-            # <|vision_start|>/<|vision_end|> boundary tokens. H3 marks the
-            # complete vision block, including both boundary tokens, VIDEO=0.
-            for index, chunk in enumerate(prompt_chunk_captures):
-                if chunk["kind"] != "image":
-                    continue
-                if index > 0 and prompt_chunk_captures[index - 1]["kind"] == "text":
-                    if chunk_tags[index - 1].numel():
-                        chunk_tags[index - 1][-1] = 0
-                if index + 1 < len(prompt_chunk_captures):
-                    if prompt_chunk_captures[index + 1]["kind"] == "text":
-                        if chunk_tags[index + 1].numel():
-                            chunk_tags[index + 1][0] = 0
+        projection = _load_ref2va_projection(projection_path)
+        matrix, mean_in, std_in, mean_out, std_out, sink_out = projection
+        normalized_sequence = (raw_sequence - mean_in) / std_in
+        sequence_embeddings = (
+            (normalized_sequence @ matrix) * std_out + mean_out
+        ).contiguous()
+        sequence_embeddings[0, :] = sink_out
 
-            raw_sequence = torch.cat(chunk_states, dim=0)
-            token_tags = torch.cat(chunk_tags, dim=0)
-            projection = _load_ref2va_projection(projection_path)
-            matrix, mean_in, std_in, mean_out, std_out, sink_out = projection
-            normalized = (raw_sequence - mean_in) / std_in
-            sequence_embeddings = (
-                (normalized @ matrix) * std_out + mean_out
-            ).contiguous()
-            sequence_embeddings[0, :] = sink_out
-            del projection, matrix, mean_in, std_in, mean_out, std_out, sink_out
-            if (
-                sequence_embeddings.shape
-                != (raw_sequence.shape[0], 5120)
-                or token_tags.shape != (raw_sequence.shape[0],)
-                or not bool(torch.isfinite(sequence_embeddings).all().item())
-            ):
-                raise RuntimeError("Assembled Ref2VA conditioning sequence is invalid.")
-            ref2va_conditioning = {
-                "embeddings": sequence_embeddings.cpu().contiguous(),
-                "token_tags": token_tags.cpu().contiguous(),
-                "format": "H3_REF2VA_QWEN3VL_RAW_PROMPT",
-            }
-            sequence_lines.extend((
-                f"Ref2VA conditioning: PASS ({raw_sequence.shape[0]} tokens x 5120)",
-                f"Modality tags: VIDEO=0 ({int((token_tags == 0).sum())}), "
-                f"TEXT=1 ({int((token_tags == 1).sum())})",
-                "ClipProj sink_out: applied to the first token of the complete sequence",
-            ))
-        else:
-            sequence_lines.append(
-                "Ref2VA conditioning: NOT ASSEMBLED (one or more chunk snapshots "
-                "were missing, partial, non-finite, or not 2560-wide)"
-            )
+        raw_image_features = torch.cat(image_feature_parts, dim=0).float().contiguous()
+        normalized_image = (raw_image_features - mean_in) / std_in
+        projected_image_features = (
+            (normalized_image @ matrix) * std_out + mean_out
+        ).contiguous()
+        del projection, matrix, mean_in, std_in, mean_out, std_out, sink_out
 
-        report = report + "\n" + "\n".join(sequence_lines)
-        if ref2va_conditioning is None:
-            raise RuntimeError(
-                "The image smoke test passed, but a complete ordered Ref2VA "
-                "conditioning sequence could not be assembled. See report: " + report
-            )
+        if (
+            sequence_embeddings.shape != (raw_sequence.shape[0], 5120)
+            or projected_image_features.shape != (raw_image_features.shape[0], 5120)
+            or token_tags.shape != (raw_sequence.shape[0],)
+            or not bool(torch.isfinite(sequence_embeddings).all().item())
+            or not bool(torch.isfinite(projected_image_features).all().item())
+        ):
+            raise RuntimeError("ClipProj produced invalid Ref2VA sequence/image features.")
+
+        ref2va_conditioning = {
+            "embeddings": sequence_embeddings.cpu().contiguous(),
+            "token_tags": token_tags.cpu().contiguous(),
+            "format": "H3_REF2VA_QWEN3VL_RAW_PROMPT",
+        }
+        report = "\n".join((
+            "H3 REF2VA QWEN3-VL IMAGE TEST",
+            f"Image: {int(image.shape[1])}x{int(image.shape[2])}",
+            f"Language model: {os.path.basename(model_path)}",
+            f"Vision projector: {os.path.basename(mmproj_path)}",
+            f"Chat handler base: {handler_name}",
+            "Prompt evaluation: PASS (direct MTMD chunk evaluation; no text generation)",
+            f"Ordered prompt chunks: {len(chunk_states)}",
+            *chunk_reports,
+            f"Raw Qwen hidden states: {tuple(raw_sequence.shape)}",
+            f"Projected image features: {tuple(projected_image_features.shape)}",
+            f"ClipProj conditioning sequence: {tuple(sequence_embeddings.shape)}",
+            f"Modality tags: VIDEO=0 ({int((token_tags == 0).sum())}), "
+            f"TEXT=1 ({int((token_tags == 1).sum())})",
+            "ClipProj sink_out: applied to the first token of the complete prompt sequence",
+            "Image hidden states: captured after each native llama decode batch",
+            "Layer identity/calibration equivalence: not independently verified",
+            "End-to-end Ref2VA H3 generation: not yet run",
+        ))
+        vision_output = (
+            "[Qwen3-VL image prompt evaluated; ordered hidden states captured. "
+            "Natural-language generation was intentionally skipped.]"
+        )
         return (
-            answer.strip(),
+            vision_output,
             report,
-            projected_image_features,
+            projected_image_features.cpu().contiguous(),
             ref2va_conditioning,
         )
 
