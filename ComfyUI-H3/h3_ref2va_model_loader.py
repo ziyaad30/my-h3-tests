@@ -1,8 +1,8 @@
 """Ref2VA GGUF inspection loader for the MiniMax H3 ComfyUI package.
 
-This first-stage node memory-maps a Ref2VA checkpoint and reports its actual
-GGUF tensor inventory. It deliberately does not instantiate transformer
-blocks, validate FL2VA tensor assumptions, or run inference.
+This first-stage node memory-maps a Ref2VA checkpoint, reports its actual
+GGUF tensor inventory, and checks common H3 tensor geometry against the
+existing block operators. It does not instantiate blocks or run inference.
 """
 
 from collections import Counter
@@ -121,6 +121,12 @@ def _validate_shared_transformer_schema(gguf):
             p + "adaln_proj.linear.weight": (8, 96768),
             p + "adaln_proj.linear.bias": (96768,),
         })
+
+    if len(gguf.tensors) != len(expected_shapes):
+        raise RuntimeError(
+            f"Unexpected tensor inventory size: {len(gguf.tensors)}; "
+            f"expected exactly {len(expected_shapes)}"
+        )
 
     missing = [n for n in expected_shapes if n not in gguf.tensors]
     mismatched = [
