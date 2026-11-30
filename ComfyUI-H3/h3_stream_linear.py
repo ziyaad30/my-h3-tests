@@ -1441,6 +1441,12 @@ def main():
     parser = argparse.ArgumentParser()
 
     parser.add_argument(
+        "--self-test",
+        action="store_true",
+        help="Run quantized decoder parity tests without opening a checkpoint.",
+    )
+
+    parser.add_argument(
         "--gguf",
         default=DEFAULT_GGUF,
     )
@@ -1483,7 +1489,7 @@ def main():
     args = parser.parse_args()
 
     print("=" * 60)
-    print("H3 Q2_K/Q3_K STREAMED LINEAR")
+    print("H3 Q2_K/Q3_K/Q4_K STREAMED LINEAR")
     print("=" * 60)
 
     print(f"Checkpoint: {args.gguf}")
@@ -1492,6 +1498,11 @@ def main():
     print(f"Q2_K CPU threads: {Q2K_NUM_THREADS}")
     print(f"CUDA minimum row tile: {CUDA_MIN_ROW_TILE}")
     test_q3k_decoder()
+    test_q4k_decoder()
+
+    if args.self_test:
+        print("Quantized decoder self-tests: PASSED")
+        return
 
     with GGUF(args.gguf) as gguf:
 
