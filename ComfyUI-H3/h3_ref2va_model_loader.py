@@ -151,7 +151,11 @@ class H3Ref2VAModelLoader:
 
     @classmethod
     def INPUT_TYPES(cls):
-        checkpoint_files = folder_paths.get_filename_list("h3_ref2va_gguf")
+        checkpoint_files = [
+            name
+            for name in folder_paths.get_filename_list("h3_ref2va_gguf")
+            if "ref2va" in os.path.basename(name).lower()
+        ]
         if not checkpoint_files:
             checkpoint_files = [
                 "<put Ref2VA GGUF in models/diffusion_models>"
