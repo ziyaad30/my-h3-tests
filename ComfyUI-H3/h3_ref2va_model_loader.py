@@ -85,6 +85,77 @@ def _collect_indices(pattern, names):
     return sorted(indices)
 
 
+def _validate_shared_transformer_schema(gguf):
+    """Check common tensor geometry against the existing H3 block operators."""
+    expected_shapes = {
+        "adaln_t_table": (8, 1025), "rope.inv_freq": (16,),
+        "condition_proj.weight": (5120, 5376), "condition_proj.bias": (5376,),
+        "token_refiner.final_norm.weight": (5376,),
+        "video_patch_proj.weight": (96, 5376), "video_patch_proj.bias": (5376,),
+        "audio_patch_proj.weight": (32, 5376), "audio_patch_proj.bias": (5376,),
+        "final_layer.norm.weight": (5376,),
+        "final_layer.adaln_proj.linear.weight": (8, 10752),
+        "final_layer.adaln_proj.linear.bias": (10752,),
+        "final_layer.video_out.weight": (5376, 96), "final_layer.video_out.bias": (96,),
+        "final_layer.audio_out.weight": (5376, 32), "final_layer.audio_out.bias": (32,),
+    }
+    for index in range(2):
+        p = f"token_refiner.blocks.{index}."
+        expected_shapes.update({
+            p + "norm1.weight": (5376,), p + "norm2.weight": (5376,),
+            p + "attn.q_norm.weight": (128,), p + "attn.k_norm.weight": (128,),
+            p + "attn.qkv_proj.weight": (5376, 21504),
+            p + "attn.out_proj.weight": (7168, 5376),
+            p + "mlp.fc1.weight": (5376, 28672),
+            p + "mlp.fc2.weight": (14336, 5376),
+        })
+    for index in range(50):
+        p = f"blocks.{index}."
+        expected_shapes.update({
+            p + "norm1.weight": (5376,), p + "norm2.weight": (5376,),
+            p + "attn.q_norm.weight": (128,), p + "attn.k_norm.weight": (128,),
+            p + "attn.qkv_proj.weight": (5376, 21504),
+            p + "attn.out_proj.weight": (7168, 5376),
+            p + "mlp.fc1.weight": (5376, 28672),
+            p + "mlp.fc2.weight": (14336, 5376),
+            p + "adaln_proj.linear.weight": (8, 96768),
+            p + "adaln_proj.linear.bias": (96768,),
+        })
+
+    missing = [n for n in expected_shapes if n not in gguf.tensors]
+    mismatched = [
+        f"{n}: got {tuple(gguf.tensors[n].dims)}, expected {shape}"
+        for n, shape in expected_shapes.items()
+        if n in gguf.tensors and tuple(gguf.tensors[n].dims) != shape
+    ]
+    if missing or mismatched:
+        raise RuntimeError(
+            f"Common H3 schema validation failed; missing={missing[:20]}, "
+            f"shape_mismatches={mismatched[:20]}"
+        )
+
+    if gguf.tensors["adaln_t_table"].ggml_type != 0:
+        raise RuntimeError("adaln_t_table must use F32 storage")
+    adaln_names = [
+        "final_layer.adaln_proj.linear.weight",
+        "final_layer.adaln_proj.linear.bias",
+        *[f"blocks.{i}.adaln_proj.linear.{s}" for i in range(50) for s in ("weight", "bias")],
+    ]
+    for name in adaln_names:
+        if gguf.tensors[name].ggml_type != 1:
+            raise RuntimeError(f"{name} must use F16 storage")
+
+    supported = {0, 1, 11, 30}
+    unsupported = [
+        f"{name}: GGML type {tensor.ggml_type}"
+        for name, tensor in gguf.tensors.items()
+        if tensor.ggml_type not in supported
+    ]
+    if unsupported:
+        raise RuntimeError(f"Unsupported GGML storage types: {unsupported[:20]}")
+    return len(expected_shapes)
+
+
 def _build_inventory_report(handle):
     gguf = handle.gguf
     tensors = gguf.tensors
@@ -133,15 +204,42 @@ def _build_inventory_report(handle):
             f"({tensor.ggml_type}) | elements={tensor.elements:,}"
         )
 
+    try:
+        validated_count = _validate_shared_transformer_schema(gguf)
+        schema_lines = [
+            "",
+            "COMMON H3 TRANSFORMER SCHEMA VALIDATION",
+            "-" * 52,
+            f"Status: PASS ({validated_count} required tensors checked)",
+            "50 transformer blocks and 2 token-refiner blocks match the",
+            "tensor geometry expected by the existing H3 block operators.",
+            "AdaLN and GGML storage types are supported by current readers.",
+        ]
+    except Exception as exc:
+        schema_lines = [
+            "",
+            "COMMON H3 TRANSFORMER SCHEMA VALIDATION",
+            "-" * 52,
+            f"Status: FAIL ({type(exc).__name__}: {exc})",
+        ]
+
+    lines.extend(schema_lines)
+    lines.extend([
+        "",
+        "REF2VA INFERENCE COMPATIBILITY",
+        "-" * 52,
+        "Not established by tensor-shape validation.",
+        "Reference image/video/audio encoding, token packing, positional",
+        "metadata, and Ref2VA sampling semantics still require verification.",
+    ])
+
     lines.extend([
         "",
         "INSPECTION STATUS",
         "-" * 52,
         "GGUF parsing and tensor inventory completed.",
-        "No Ref2VA architecture compatibility verdict has been made.",
         "No transformer blocks were instantiated and no weights were decoded.",
-        "This output is evidence for the next schema-validation step, not an "
-        "inference-ready MODEL object.",
+        "This output is a schema report, not an inference-ready MODEL object.",
     ])
     return "\n".join(lines)
 
