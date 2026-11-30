@@ -196,8 +196,14 @@ _H3_RAW_IMAGE_CHAT_FORMAT = (
 )
 
 
-def _copy_layer_output(llm, expected_rows, total_rows, chunk_kind):
-    """Copy the custom llama_get_layer_output buffer before the next decode."""
+def _copy_layer_output(llm, expected_rows, chunk_kind):
+    """Copy the custom llama_get_layer_output buffer before the next decode.
+
+    For ordinary text evals, decoded token rows and position advances match.
+    For Qwen-VL image chunks they do not: MTMD's new_n_past is a position
+    count (M-RoPE), while the captured decoder hidden-state buffer contains
+    one row per actual multimodal embedding token.
+    """
     native_fn = getattr(llama_binding, "llama_get_layer_output", None)
     if native_fn is None:
         raise RuntimeError(
@@ -219,35 +225,26 @@ def _copy_layer_output(llm, expected_rows, total_rows, chunk_kind):
 
     rows = int(token_count.value)
     width = int(embedding_width.value)
+    if rows <= 0:
+        raise RuntimeError(
+            f"llama_get_layer_output returned invalid row count {rows} "
+            f"after the {chunk_kind} chunk."
+        )
     if width != 2560:
         raise RuntimeError(
             f"Qwen3-VL-4B hidden width must be 2560; got {width} "
             f"after {chunk_kind} chunk."
         )
-    if rows == expected_rows:
-        start = 0
-    elif rows == total_rows and total_rows >= expected_rows:
-        # Some patched builds expose the whole sequence rather than only the
-        # most recently decoded chunk. In that case, retain only this chunk.
-        start = rows - expected_rows
-    else:
+    if expected_rows is not None and rows != expected_rows:
         raise RuntimeError(
-            "Cannot safely assemble multimodal hidden states: "
-            f"{chunk_kind} chunk added {expected_rows} rows (sequence ends at "
-            f"{total_rows}), but llama_get_layer_output reports {rows} rows. "
-            "No partial or guessed conditioning will be returned."
+            f"Text hidden-state row mismatch: expected {expected_rows}, "
+            f"llama_get_layer_output returned {rows} after {chunk_kind} chunk."
         )
 
     count = rows * width
     raw_pointer = ctypes.cast(pointer, ctypes.POINTER(ctypes.c_float))
     values = np.ctypeslib.as_array(raw_pointer, shape=(count,)).copy()
     hidden = torch.from_numpy(values.reshape(rows, width))
-    if start:
-        hidden = hidden[start:start + expected_rows].contiguous()
-    if tuple(hidden.shape) != (expected_rows, 2560):
-        raise RuntimeError(
-            f"Captured {chunk_kind} hidden-state shape is invalid: {tuple(hidden.shape)}"
-        )
     if not bool(torch.isfinite(hidden).all().item()):
         raise FloatingPointError(
             f"Qwen3-VL produced non-finite values in the {chunk_kind} hidden states."
@@ -283,10 +280,13 @@ class _MTMDCaptureProxy:
                 raise RuntimeError(
                     f"MTMD image chunk did not advance the sequence: {before} -> {after}."
                 )
+            # Qwen-VL uses M-RoPE: new_n_past advances positions, not
+            # necessarily the number of image embedding rows. Preserve both
+            # counts independently; do not compare them as if they were equal.
             hidden = _copy_layer_output(
-                self._llm, added, after, "image"
+                self._llm, None, "image"
             )
-            self._captures.append(("image", hidden))
+            self._captures.append(("image", hidden, added))
         return result
 
 
@@ -364,8 +364,8 @@ def _encode_ref2va_qwen3vl(
             after = int(llm.n_tokens)
             added = after - before
             if added > 0:
-                hidden = _copy_layer_output(llm, added, after, "text")
-                captures.append(("text", hidden))
+                hidden = _copy_layer_output(llm, added, "text")
+                captures.append(("text", hidden, added))
             return result
 
         def stop_before_generation(**kwargs):
@@ -398,12 +398,12 @@ def _encode_ref2va_qwen3vl(
             raise RuntimeError(
                 "The multimodal handler evaluated no text or image chunks."
             )
-        if not any(kind == "image" for kind, _ in captures):
+        if not any(kind == "image" for kind, _, _ in captures):
             raise RuntimeError(
                 "The multimodal handler did not expose an evaluated image chunk."
             )
 
-        hidden_parts = [part for _, part in captures]
+        hidden_parts = [part for _, part, _ in captures]
         hidden = torch.cat(hidden_parts, dim=0).contiguous()
         if hidden.ndim != 2 or hidden.shape[1] != 2560:
             raise RuntimeError(
@@ -417,13 +417,13 @@ def _encode_ref2va_qwen3vl(
         cursor = 0
         image_rows = 0
         chunk_report = []
-        for kind, part in captures:
+        for kind, part, position_advance in captures:
             start = cursor
             end = cursor + int(part.shape[0])
             if kind == "image":
                 tags[max(0, start - 1):min(hidden.shape[0], end + 1)] = 0
                 image_rows += int(part.shape[0])
-            chunk_report.append((kind, int(part.shape[0]), start, end))
+            chunk_report.append((kind, int(part.shape[0]), position_advance, start, end))
             cursor = end
 
         if cursor != hidden.shape[0]:
@@ -570,8 +570,8 @@ class H3Ref2VAQwenVisionConditioning:
             "EVALUATED CHUNKS (kind, rows, start, end):",
         ]
         lines.extend(
-            f"{kind}: {rows} rows [{start}:{end}]"
-            for kind, rows, start, end in chunks
+            f"{kind}: {rows} hidden rows; position advance={positions}; assembled rows [{start}:{end}]"
+            for kind, rows, positions, start, end in chunks
         )
         lines.extend([
             "",
