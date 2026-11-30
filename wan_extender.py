@@ -166,16 +166,6 @@ class WanExtenderEmptyWan22Latent:
     FUNCTION = "build"
     CATEGORY = "WAN_EXTENDER/latent"
 
-    @classmethod
-    def VALIDATE_INPUTS(cls, width, height, length, batch_size, **kwargs):
-        if width < 32 or height < 32 or width % 16 or height % 16:
-            return "width and height must be at least 32 and divisible by 16."
-        if length < 1 or length > 121 or (length - 1) % 4:
-            return "length must be a 4n+1 frame count between 1 and 121."
-        if batch_size < 1:
-            return "batch_size must be at least 1."
-        return True
-
     def build(self, width, height, length, batch_size):
         # Critical for Wan 2.2: a literal zero latent is only correct when the
         # entire latent is empty. Once concatenated with nonzero previous
