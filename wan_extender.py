@@ -2,6 +2,7 @@ import logging
 
 import torch
 import comfy.latent_formats
+import comfy.model_management
 
 
 log = logging.getLogger("WAN_EXTENDER")
@@ -146,6 +147,52 @@ class WanExtenderLatentContinuation:
         return (output_latent, overlap_frames, debug)
 
 
+class WanExtenderEmptyWan22Latent:
+    """Create an empty Wan 2.2 latent in VAE-facing representation."""
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {
+            "required": {
+                "width": ("INT", {"default": 704, "min": 32, "max": 8192, "step": 16}),
+                "height": ("INT", {"default": 448, "min": 32, "max": 8192, "step": 16}),
+                "length": ("INT", {"default": 113, "min": 1, "max": 121, "step": 4}),
+                "batch_size": ("INT", {"default": 1, "min": 1, "max": 64}),
+            }
+        }
+
+    RETURN_TYPES = ("LATENT",)
+    RETURN_NAMES = ("latent",)
+    FUNCTION = "build"
+    CATEGORY = "WAN_EXTENDER/latent"
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, width, height, length, batch_size, **kwargs):
+        if width < 32 or height < 32 or width % 16 or height % 16:
+            return "width and height must be at least 32 and divisible by 16."
+        if length < 1 or length > 121 or (length - 1) % 4:
+            return "length must be a 4n+1 frame count between 1 and 121."
+        if batch_size < 1:
+            return "batch_size must be at least 1."
+        return True
+
+    def build(self, width, height, length, batch_size):
+        # Critical for Wan 2.2: a literal zero latent is only correct when the
+        # entire latent is empty. Once concatenated with nonzero previous
+        # latents, KSampler normalizes the complete tensor. Therefore the new
+        # region must be process_out(zeros), which maps normalized zero to the
+        # VAE-facing per-channel latent mean.
+        slots = ((length - 1) // 4) + 1
+        device = comfy.model_management.intermediate_device()
+        zeros = torch.zeros(
+            (batch_size, 48, slots, height // 16, width // 16),
+            device=device,
+            dtype=torch.float32,
+        )
+        samples = comfy.latent_formats.Wan22().process_out(zeros)
+        return ({"samples": samples},)
+
+
 class WanExtenderTrimLatent:
     """Trim the beginning of a sampled continuation latent, never the source latent."""
 
@@ -273,12 +320,14 @@ class WanExtenderStitchFrames:
 
 NODE_CLASS_MAPPINGS = {
     "WanExtenderLatentContinuation": WanExtenderLatentContinuation,
+    "WanExtenderEmptyWan22Latent": WanExtenderEmptyWan22Latent,
     "WanExtenderTrimLatent": WanExtenderTrimLatent,
     "WanExtenderStitchFrames": WanExtenderStitchFrames,
 }
 
 NODE_DISPLAY_NAME_MAPPINGS = {
     "WanExtenderLatentContinuation": "WAN EXTENDER · TI2V-5B Latent Continuation",
+    "WanExtenderEmptyWan22Latent": "WAN EXTENDER · Empty Wan 2.2 Latent (VAE Space)",
     "WanExtenderTrimLatent": "WAN EXTENDER · Trim Continuation Latent",
     "WanExtenderStitchFrames": "WAN EXTENDER · Stitch Frames",
 }
