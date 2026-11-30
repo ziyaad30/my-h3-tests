@@ -6,16 +6,13 @@ import torch
 class H3LoRADiagnostic_TEMP:
     @classmethod
     def INPUT_TYPES(cls):
-        return {"required": {
-            "model": ("MODEL",),
-            "block_index": ("INT", {"default": 10, "min": 0, "max": 49}),
-        }}
+        return {"required": {"model": ("MODEL",)}}
 
     RETURN_TYPES = ("STRING",)
     RETURN_NAMES = ("report",)
     FUNCTION = "diagnose"
     CATEGORY = "MiniMax H3/Temporary"
-    TITLE = "TEMP - H3 LoRA Compatibility Test"
+    TITLE = "TEMP - H3 LoRA Compatibility Test (All Blocks)"
     OUTPUT_NODE = True
 
     @staticmethod
@@ -65,9 +62,10 @@ class H3LoRADiagnostic_TEMP:
             if not bool(torch.count_nonzero(output).item()):
                 raise RuntimeError(target + "_ZERO_DELTA")
             passed.append(target)
+            del factor, x, output
         return ",".join(passed) if passed else "none_present"
 
-    def diagnose(self, model, block_index):
+    def diagnose(self, model):
         try:
             lora = getattr(model, "h3_lora", None)
             if lora is None:
@@ -76,24 +74,44 @@ class H3LoRADiagnostic_TEMP:
             reports = []
             for number, adapter in enumerate(adapters, 1):
                 label = type(adapter).__name__
+                passed_blocks = []
+                failures = []
+                for index in range(50):
+                    try:
+                        block = adapter.load_block("blocks", index, "cpu")
+                        if block is None:
+                            failures.append(f"{index}:NO_BLOCK")
+                            continue
+                        result = self._exercise(block, index)
+                        passed_blocks.append(index)
+                        del block
+                    except Exception as exc:
+                        message = str(exc).replace("\\n", " ").replace("|", "/")
+                        if len(message) > 70:
+                            message = message[:67] + "..."
+                        failures.append(f"{index}:{type(exc).__name__}:{message}")
                 try:
-                    block = adapter.load_block("blocks", int(block_index), "cpu")
-                    if block is None:
-                        raise RuntimeError("NO_BLOCK_ADAPTER")
-                    block_result = self._exercise(block, int(block_index))
                     global_result = self._globals(adapter)
-                    reports.append(
-                        f"{number}:{label} BLOCK_NONZERO_OK:{block_result} "
-                        f"GLOBAL_NONZERO_OK:{global_result}"
-                    )
                 except Exception as exc:
-                    message = str(exc).replace("\\n", " ").replace("|", "/")
-                    if len(message) > 140:
-                        message = message[:137] + "..."
-                    reports.append(
-                        f"{number}:{label} FAIL:{type(exc).__name__}:{message}"
-                    )
-            report = f"H3 LoRA TEST | block={int(block_index)} | " + " || ".join(reports)
+                    global_result = f"FAIL:{type(exc).__name__}:{str(exc)[:70]}"
+                ranges = []
+                if passed_blocks:
+                    start = previous = passed_blocks[0]
+                    for value in passed_blocks[1:]:
+                        if value != previous + 1:
+                            ranges.append(f"{start}-{previous}" if start != previous else str(start))
+                            start = value
+                        previous = value
+                    ranges.append(f"{start}-{previous}" if start != previous else str(start))
+                block_summary = ",".join(ranges) if ranges else "none"
+                fail_summary = ";".join(failures[:4]) if failures else "none"
+                if len(failures) > 4:
+                    fail_summary += f";+{len(failures)-4} more"
+                reports.append(
+                    f"{number}:{label} BLOCKS_OK:{len(passed_blocks)}/50[{block_summary}] "
+                    f"FAIL:{fail_summary} GLOBAL:{global_result}"
+                )
+            report = "H3 LoRA TEST | " + " || ".join(reports)
         except Exception as exc:
             report = f"H3 LoRA TEST | FAIL:{type(exc).__name__}:{str(exc)[:160]}"
         print("[H3 TEMP TEST] " + report, flush=True)
