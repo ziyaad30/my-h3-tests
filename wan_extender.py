@@ -27,7 +27,7 @@ class WanExtenderLatentContinuation:
                     "min": 1,
                     "max": 16,
                     "step": 1,
-                    "tooltip": "Number of trailing Wan temporal latent slots copied from the previous segment.",
+                    "tooltip": "Number of previous-video overlap slots. One additional anchor slot is copied before them for correct Wan VAE temporal decoding.",
                 }),
             }
         }
@@ -42,8 +42,8 @@ class WanExtenderLatentContinuation:
         if length < 5 or length > 121 or (length - 1) % 4:
             return "length must be a 4n+1 frame count between 5 and 121."
         total_slots = (length - 1) // 4 + 1
-        if context_slots < 1 or context_slots >= total_slots:
-            return "context_slots must be at least 1 and smaller than the output latent length."
+        if context_slots < 1 or context_slots + 1 >= total_slots:
+            return "context_slots must leave room for one anchor slot and at least one generated slot."
         return True
 
     def build(self, previous_latent, length, context_slots):
@@ -56,31 +56,37 @@ class WanExtenderLatentContinuation:
             )
 
         total_slots = (length - 1) // 4 + 1
-        if context_slots < 1 or context_slots >= total_slots:
-            raise ValueError("context_slots must be at least 1 and smaller than the output latent length.")
-        if context_slots > previous.shape[2]:
+        if context_slots < 1 or context_slots + 1 >= total_slots:
+            raise ValueError("context_slots must leave room for one anchor slot and at least one generated slot.")
+        prefix_slots = context_slots + 1
+        if prefix_slots > previous.shape[2]:
             raise ValueError(
-                f"Requested {context_slots} context slots, but the previous latent has only {previous.shape[2]}."
+                f"Requested {context_slots} overlap slots plus one anchor slot, but the previous latent "
+                f"has only {previous.shape[2]} temporal slots."
             )
 
         batch, channels, _, height, width = previous.shape
         latent_shape = (batch, channels, total_slots, height, width)
 
-        # Keep the full copied prefix intact for KSampler. Trimming happens only
-        # on the sampled output, in WanExtenderTrimLatent.
+        # Wan 2.2 VAE decoding treats temporal slot 0 as a special first-frame chunk.
+        # Copy one extra slot as an anchor, then place the requested overlap slots
+        # after it. This keeps the overlap slots in continuation positions (1..N),
+        # where the decoder uses its causal temporal cache instead of first-chunk mode.
+        # The anchor contributes one decoded frame and is discarded during stitching.
         latent = comfy.latent_formats.Wan22().process_out(
             torch.zeros(latent_shape, device=previous.device, dtype=previous.dtype)
         )
-        latent[:, :, :context_slots] = previous[:, :, -context_slots:]
+        latent[:, :, :prefix_slots] = previous[:, :, -prefix_slots:]
 
         noise_mask = torch.ones(
             (batch, 1, total_slots, height, width),
             device=previous.device,
             dtype=torch.float32,
         )
-        noise_mask[:, :, :context_slots] = 0.0
+        noise_mask[:, :, :prefix_slots] = 0.0
 
-        overlap_frames = (context_slots - 1) * 4 + 1
+        # Discard the anchor frame plus the requested overlap slots (4 frames each).
+        overlap_frames = context_slots * 4 + 1
         output_latent = {"samples": latent, "noise_mask": noise_mask}
 
         def tensor_stats(name, tensor):
@@ -124,12 +130,14 @@ class WanExtenderLatentContinuation:
             "WAN EXTENDER TI2V-5B CONTINUATION DEBUG",
             f"length_frames={length}",
             f"total_temporal_slots={total_slots}",
-            f"context_slots_copied={context_slots}",
+            f"overlap_slots_copied={context_slots}",
+            f"anchor_slots_copied=1",
+            f"total_preserved_prefix_slots={prefix_slots}",
             f"overlap_frames_reported={overlap_frames}",
             f"previous_latent_shape={tuple(previous.shape)}",
             f"output_latent_shape={tuple(latent.shape)}",
             f"noise_mask_shape={tuple(noise_mask.shape)}",
-            f"noise_mask_prefix_zero={context_slots} slots; remaining_slots_noised={total_slots-context_slots}",
+            f"noise_mask_prefix_zero={prefix_slots} slots (1 anchor + {context_slots} overlap); remaining_slots_noised={total_slots-prefix_slots}",
             tensor_stats("PREVIOUS_LATENT", previous),
             tensor_stats("CONSTRUCTED_CONTINUATION_LATENT", latent),
             "NOTE: statistics only; no normalization or latent values were modified for debugging.",
