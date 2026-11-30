@@ -14,6 +14,7 @@ from .h3_text_encoder import H3Conditioning
 from .h3_performance_profiler import H3PerformanceProfiler
 from .h3_ref2va_model_loader import H3Ref2VAModelLoader
 from .h3_ref2va_image_test import H3Ref2VAImageReferenceTest
+from .h3_ref2va_image_resize import H3Ref2VAImageResize
 from .h3_ref2va_vision_test import H3Ref2VAQwenVisionTest, H3Ref2VAConditioning
 from .h3_video_vae_beta import H3VideoVAEDecodeTiled
 from .h3_video_vae_encode_native import H3VideoVAEEncodeNative
@@ -35,6 +36,7 @@ NODE_CLASS_MAPPINGS = {
     "H3PerformanceProfiler": H3PerformanceProfiler,
     "H3Ref2VAModelLoader": H3Ref2VAModelLoader,
     "H3Ref2VAImageReferenceTest": H3Ref2VAImageReferenceTest,
+    "H3Ref2VAImageResize": H3Ref2VAImageResize,
     "H3Ref2VAQwenVisionTest": H3Ref2VAQwenVisionTest,
     "H3Ref2VAConditioning": H3Ref2VAConditioning,
 }
@@ -56,6 +58,7 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     "H3PerformanceProfiler": "H3 Performance Profiler (Single Block)",
     "H3Ref2VAModelLoader": "H3 Ref2VA Model Loader (Inspect)",
     "H3Ref2VAImageReferenceTest": "H3 Ref2VA Image Reference Test (VAE)",
+    "H3Ref2VAImageResize": "H3 Ref2VA Image Resize (High Quality)",
     "H3Ref2VAQwenVisionTest": "Ref2VA Qwen3-VL Vision Test",
     "H3Ref2VAConditioning": "H3 Ref2VA Conditioning",
 }
