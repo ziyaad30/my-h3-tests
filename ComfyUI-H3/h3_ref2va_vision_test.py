@@ -532,8 +532,9 @@ class H3Ref2VAQwenVisionTest:
                 "Scope: raw H3 Ref2VA Qwen3-VL prompt encoding and ClipProj sequence assembly.",
                 "Qwen-VL mmproj image path: confirmed by successful image request.",
                 *projection_report,
-                "Scope: raw Ref2VA text/image sequence and modality tags are assembled; "
-                "sampler integration and reference-specific position/timestep handling remain.",
+                "Scope: raw Ref2VA Qwen sequence and modality tags are assembled.",
+                "VAE reference rows and per-token tags are wired through H3 Ref2VA Conditioning and H3 Sampler.",
+                "End-to-end Ref2VA generation has not yet been run.",
             )
         )
         if projected_image_features is None:
