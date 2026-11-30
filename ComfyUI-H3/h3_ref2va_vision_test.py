@@ -99,18 +99,43 @@ class H3Ref2VAQwenVisionTest:
 
         try:
             from llama_cpp import Llama
-            from llama_cpp.llama_chat_format import Qwen3VLChatHandler
+            from llama_cpp import llama_chat_format
         except ImportError as exc:
             raise RuntimeError(
-                "The installed llama_cpp build does not expose "
-                "Qwen3VLChatHandler. The Qwen3-VL multimodal API is required."
+                "Could not import llama_cpp or llama_chat_format from the "
+                "installed llama-cpp-python package."
             ) from exc
+
+        # Prefer a native Qwen3-VL handler when the installed fork provides
+        # one. Some builds expose Qwen25VLChatHandler instead; try it as a
+        # runtime compatibility candidate, but do not assume it supports
+        # Qwen3-VL until the actual image request succeeds.
+        handler_class = None
+        handler_name = None
+        for candidate in ("Qwen3VLChatHandler", "Qwen25VLChatHandler"):
+            candidate_class = getattr(llama_chat_format, candidate, None)
+            if candidate_class is not None:
+                handler_class = candidate_class
+                handler_name = candidate
+                break
+
+        if handler_class is None:
+            available = [
+                name for name in dir(llama_chat_format)
+                if "VL" in name and "ChatHandler" in name
+            ]
+            raise RuntimeError(
+                "No Qwen-VL chat handler is exposed by the installed "
+                "llama_cpp build. Checked Qwen3VLChatHandler and "
+                "Qwen25VLChatHandler. Available VL handlers: "
+                + (", ".join(available) if available else "none")
+            )
 
         log.info(
             "Starting Qwen3-VL image smoke test with CPU model execution: %s",
             os.path.basename(model_path),
         )
-        handler = Qwen3VLChatHandler(clip_model_path=mmproj_path)
+        handler = handler_class(clip_model_path=mmproj_path)
         llm = Llama(
             model_path=model_path,
             chat_handler=handler,
@@ -149,9 +174,11 @@ class H3Ref2VAQwenVisionTest:
                 f"Image: {int(image.shape[1])}x{int(image.shape[2])}",
                 f"Language model: {os.path.basename(model_path)}",
                 f"Vision projector: {os.path.basename(mmproj_path)}",
+                f"Chat handler: {handler_name}",
                 "Multimodal image request: PASS",
                 "Language-model GPU layers: 0 (mmproj backend uses its configured default)",
                 "Scope: Qwen3-VL-4B vision smoke test only.",
+                "Handler compatibility: confirmed only if this image request returns successfully.",
                 "H3 32B 50th-layer features and H3 ClipProj: NOT TESTED.",
             )
         )
