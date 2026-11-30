@@ -62,7 +62,10 @@ class H3MysticBlock:
 
     @torch.inference_mode()
     def add_qkv(self, x, output):
-        return self.factors["attn.qkv_proj"].add(x, output)
+        factor = self.factors.get("attn.qkv_proj")
+        if factor is not None:
+            factor.add(x, output)
+        return output
 
     @torch.inference_mode()
     def add_linear(self, name, x, output):
@@ -73,7 +76,10 @@ class H3MysticBlock:
         }.get(name)
         if target is None:
             raise KeyError(f"Unknown Mystic H3 projection: {name}")
-        return self.factors[target].add(x, output)
+        factor = self.factors.get(target)
+        if factor is not None:
+            factor.add(x, output)
+        return output
 
 
 class H3MysticLoRA:
@@ -219,6 +225,80 @@ class H3MysticLoRA:
         if target not in GLOBAL_TARGETS:
             raise KeyError(f"Unknown Mystic H3 global target: {target}")
         return self._load_factor(self._global_prefix(target), target, device)
+
+
+
+
+class H3Ref2VAMysticLoRA(H3MysticLoRA):
+    """Sparse Ref2VA Mystic adapter: MLP blocks 10-49 and both audio heads."""
+
+    def _validate(self):
+        expected = {}
+        for index in range(10, 50):
+            for target in ("mlp.fc1", "mlp.fc2"):
+                prefix = self._prefix(index, target)
+                in_width, out_width = BLOCK_TARGETS[target]
+                expected[prefix] = ((RANK, in_width), (out_width, RANK))
+        for target, (in_width, out_width) in GLOBAL_TARGETS.items():
+            expected[self._global_prefix(target)] = (
+                (RANK, in_width), (out_width, RANK)
+            )
+
+        self._factor_keys = {}
+        with safe_open(str(self.path), framework="pt", device="cpu") as checkpoint:
+            actual = set(checkpoint.keys())
+            used = set()
+            for prefix, shapes in expected.items():
+                resolved = []
+                for side, shape in zip(("A", "B"), shapes):
+                    candidates = [
+                        prefix + suffix for suffix in self.FACTOR_SUFFIXES[side]
+                        if prefix + suffix in actual
+                    ]
+                    if len(candidates) != 1:
+                        raise ValueError(
+                            f"Ref2VA Mystic expected exactly one {side} factor "
+                            f"for {prefix}, found {candidates}"
+                        )
+                    name = candidates[0]
+                    actual_shape = tuple(checkpoint.get_slice(name).get_shape())
+                    if actual_shape != shape:
+                        raise ValueError(
+                            f"Ref2VA Mystic shape mismatch for {name}: "
+                            f"{actual_shape} != {shape}"
+                        )
+                    resolved.append(name)
+                    used.add(name)
+                self._factor_keys[prefix] = tuple(resolved)
+
+            unexpected = sorted(actual - used)
+            if unexpected:
+                raise ValueError(
+                    "Ref2VA Mystic contains unsupported extra tensors: "
+                    f"{unexpected[:12]}"
+                )
+
+        print(
+            f"[H3 Ref2VA Mystic LoRA] Validated {self.path.name}: "
+            f"40 blocks x 2 MLP targets + 2 audio targets, rank={RANK}, "
+            f"alpha={self.alpha:g}, strength={self.strength:g}, "
+            f"scale={self.scale:g}",
+            flush=True,
+        )
+
+    @torch.inference_mode()
+    def load_block(self, scope: str, index: int, device):
+        if scope == "token_refiner":
+            return None
+        if scope != "blocks" or not 0 <= int(index) < 50:
+            raise ValueError(f"Unsupported Ref2VA Mystic block: {scope}/{index}")
+        if int(index) < 10:
+            return None
+        factors = {
+            target: self._load_factor(self._prefix(index, target), target, device)
+            for target in ("mlp.fc1", "mlp.fc2")
+        }
+        return H3MysticBlock(factors)
 
 
 class H3MysticLoRALoader:
