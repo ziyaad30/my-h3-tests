@@ -150,7 +150,7 @@ class H3Ref2VAQwenVisionTest:
                 f"Language model: {os.path.basename(model_path)}",
                 f"Vision projector: {os.path.basename(mmproj_path)}",
                 "Multimodal image request: PASS",
-                "Execution: CPU (n_gpu_layers=0)",
+                "Language-model GPU layers: 0 (mmproj backend uses its configured default)",
                 "Scope: Qwen3-VL-4B vision smoke test only.",
                 "H3 32B 50th-layer features and H3 ClipProj: NOT TESTED.",
             )
