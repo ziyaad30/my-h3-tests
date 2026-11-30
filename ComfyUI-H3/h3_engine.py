@@ -314,24 +314,61 @@ def build_packed_layout(
     latent_w: int,
     audio_t: int,
     keyframes: list[dict],
+    refs: list[dict] | None = None,
     fps: float = DEFAULT_FPS,
 ) -> dict:
     if not math.isfinite(float(fps)) or fps <= 0:
         raise ValueError(f"fps must be a positive finite number, got {fps}")
     frame_coordinates, width_axis = frame_grid(latent_h, latent_w)
     frame_rows = frame_coordinates.shape[0]
-    origin = float(text_length)
 
     text_positions = torch.zeros(text_length, 3, dtype=torch.float64)
     text_positions[:, 0] = torch.arange(text_length, dtype=torch.float64)
 
     positions = [text_positions]
     segments = [(0, text_length, "text")]
+    ref_segments = []
     keyframe_segments = []
     row = text_length
 
-    # FL2VA keyframe conditioning is inserted directly after text. Each
-    # still keyframe reserves its actual one-latent-frame row count.
+    # Ref2VA image references occupy their own non-target rotary-time slots
+    # between the Qwen prompt and the generated audio/video streams.
+    refs = [] if refs is None else refs
+    if refs and keyframes:
+        raise ValueError("This Ref2VA path does not mix reference images with FL2VA keyframes.")
+    cursor = float(text_length)
+    for index, reference in enumerate(refs):
+        if reference.get("kind") != "image":
+            raise ValueError(
+                f"Only image references are implemented here; got {reference.get('kind')!r}."
+            )
+        latent = reference.get("latent")
+        if not isinstance(latent, torch.Tensor) or latent.ndim != 5:
+            raise ValueError(
+                f"Reference image {index + 1} must contain a 5-D VAE latent [1,24,1,H,W]."
+            )
+        if latent.shape[0] != 1 or latent.shape[1] != VIDEO_CHANNELS or latent.shape[2] != 1:
+            raise ValueError(
+                f"Reference image {index + 1} must have latent shape [1,24,1,H,W], "
+                f"got {tuple(latent.shape)}."
+            )
+        ref_h, ref_w = int(latent.shape[-2]), int(latent.shape[-1])
+        ref_coordinates, _ = frame_grid(ref_h, ref_w)
+        count = ref_coordinates.shape[0]
+        start, end = row, row + count
+        segments.append((start, end, "ref_img"))
+        ref_segments.append((start, end))
+        ref_positions = torch.empty(count, 3, dtype=torch.float64)
+        ref_positions[:, 0] = cursor
+        ref_positions[:, 1:] = ref_coordinates
+        positions.append(ref_positions)
+        row = end
+        cursor += 1.0
+
+    # FL2VA keyframe conditioning remains unchanged when no Ref2VA references
+    # are supplied. If both modes are ever enabled, their order must be
+    # explicitly designed rather than silently sharing the same slots.
+    origin = cursor
     for keyframe in keyframes:
         latent = keyframe["latent"]
         frame_index = int(keyframe["resolved_frame_index"])
@@ -379,6 +416,7 @@ def build_packed_layout(
 
     return {
         "segments": segments,
+        "ref_segments": ref_segments,
         "keyframe_segments": keyframe_segments,
         "position_ids": position_ids,
         "seq_len": row,
@@ -393,7 +431,6 @@ def build_packed_layout(
         "latent_w": latent_w,
         "audio_t": audio_t,
     }
-
 
 def time_shift_sigma(sigma: float, from_shift: float, to_shift: float) -> float:
     base = sigma / (from_shift + sigma * (1.0 - from_shift))
@@ -510,6 +547,8 @@ class H3InferenceEngine:
         text_states: torch.Tensor,
         keyframes: list[dict],
         latent_t: int,
+        refs: list[dict] | None = None,
+        text_token_tags: torch.Tensor | None = None,
         latent_h: int,
         latent_w: int,
         audio_t: int,
@@ -558,8 +597,21 @@ class H3InferenceEngine:
             latent_w=latent_w,
             audio_t=audio_t,
             keyframes=keyframes,
+            refs=refs,
             fps=fps,
         )
+
+        self.text_token_tags = None
+        if text_token_tags is not None:
+            tags = torch.as_tensor(text_token_tags, dtype=torch.long).detach().cpu().reshape(-1)
+            if tags.numel() != text_states.shape[0]:
+                raise ValueError(
+                    f"Ref2VA modality-tag count {tags.numel()} does not match "
+                    f"text sequence length {text_states.shape[0]}."
+                )
+            if not bool(torch.all((tags == VIDEO) | (tags == TEXT)).item()):
+                raise ValueError("Ref2VA text modality tags must contain only VIDEO=0 or TEXT=1.")
+            self.text_token_tags = tags.numpy().copy()
 
         self.position_ids = self.layout["position_ids"]
         self.inv_freq = read_checkpoint_vector(gguf, "rope.inv_freq").float()
@@ -641,6 +693,33 @@ class H3InferenceEngine:
             )
             del rows, noise, embedded
 
+        self.ref_embeds = []
+        for index, reference in enumerate(refs or []):
+            latent = reference["latent"].float().cpu()
+            rows = patchify_video(latent)
+            generator = torch.Generator(device="cpu").manual_seed(self.seed)
+            noise = torch.randn(
+                rows.shape,
+                generator=generator,
+                dtype=torch.float32,
+                device="cpu",
+            )
+            rows = VISUAL_COND_TIMESTEP * rows + (
+                1.0 - VISUAL_COND_TIMESTEP
+            ) * noise
+            embedded = self.video_projection(rows)
+            start, end = self.layout["ref_segments"][index]
+            require(
+                embedded.shape[0] == end - start,
+                "Reference image embedding row count does not match packed layout",
+            )
+            self.ref_embeds.append(embedded.contiguous())
+            log.debug(
+                "Ref2VA image reference %d/%d projected: %s",
+                index + 1, len(refs), tuple(embedded.shape),
+            )
+            del latent, rows, noise, embedded
+
         self.latent_t = latent_t
         self.latent_h = latent_h
         self.latent_w = latent_w
@@ -663,7 +742,7 @@ class H3InferenceEngine:
         t_condition = max(t_video, VISUAL_COND_TIMESTEP)
 
         timestep_values = {t_video, t_audio}
-        if self.keyframe_embeds:
+        if self.keyframe_embeds or self.ref_embeds:
             timestep_values.add(t_condition)
 
         unique_timesteps = sorted(timestep_values)
@@ -676,8 +755,16 @@ class H3InferenceEngine:
 
         for start, end, kind in self.layout["segments"]:
             if kind == "text":
-                tag, timestep_value = TEXT, t_video
-            elif kind == "cond":
+                timestep_value = t_video
+                if self.text_token_tags is None:
+                    tag_parts.append(np.full(end - start, TEXT, dtype=np.int64))
+                else:
+                    tag_parts.append(self.text_token_tags[start:end])
+                index_parts.append(
+                    np.full(end - start, timestep_lookup[timestep_value], dtype=np.int64)
+                )
+                continue
+            elif kind in ("cond", "ref_img"):
                 tag, timestep_value = VIDEO, t_condition
             elif kind == "audio":
                 tag, timestep_value = AUDIO, t_audio
@@ -759,6 +846,12 @@ class H3InferenceEngine:
 
         text_length = self.text_embed.shape[0]
         hidden[:text_length] = self.text_embed
+
+        for embedded, (start, end) in zip(
+            self.ref_embeds,
+            self.layout["ref_segments"],
+        ):
+            hidden[start:end] = embedded
 
         for embedded, (start, end) in zip(
             self.keyframe_embeds,
