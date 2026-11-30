@@ -11,7 +11,8 @@ import torch
 log = logging.getLogger("MiniMax H3")
 
 from .h3_engine import NUM_BLOCKS
- 
+from .h3_lora import H3TurboLoRA
+
 
 def _check_interrupted():
     import comfy.model_management
@@ -68,14 +69,11 @@ class H3Ref2VSampler:
         lora = getattr(model, "h3_lora", None)
         if lora is None:
             raise ValueError("H3 Ref2V Sampler requires an H3 Turbo LoRA connected through H3 LoRA Loader_prototype.")
-        adapters = tuple(getattr(lora, "adapters", (lora,)))
-        if not adapters or any(
-            not callable(getattr(adapter, "load_block", None))
-            for adapter in adapters
-        ):
+        adapters = getattr(lora, "adapters", (lora,))
+        if not adapters or any(not isinstance(adapter, H3TurboLoRA) for adapter in adapters):
             raise TypeError(
-                "H3 Ref2V Sampler requires compatible H3 LoRA adapter(s) "
-                "from H3 LoRA Loader_prototype."
+                "H3 Ref2V Sampler currently requires Turbo adapter(s). "
+                "Mystic-V5 is not supported on this Ref2V path."
             )
         transformer = model.model
         handle = getattr(transformer, "handle", None)
