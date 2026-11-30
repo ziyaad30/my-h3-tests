@@ -1851,12 +1851,13 @@ def test_real_token_refiner():
 class H3PatchProjection:
     """Streamed checkpoint-backed video or audio patch projection."""
 
-    def __init__(self, gguf, modality, row_tile=8, token_tile=16):
+    def __init__(self, gguf, modality, row_tile=8, token_tile=16, lora_factor=None):
         if modality not in ("video", "audio"):
             raise ValueError("modality must be 'video' or 'audio'")
 
         self.modality = modality
         self.input_width = 96 if modality == "video" else 32
+        self.lora_factor = lora_factor if modality == "audio" else None
 
         prefix = f"{modality}_patch_proj"
 
@@ -1891,6 +1892,8 @@ class H3PatchProjection:
             )
 
         output = self.projection(patches)
+        if self.lora_factor is not None:
+            self.lora_factor.add(patches, output)
         output = output + self.bias
 
         if output.shape != (patches.shape[0], 5376):
@@ -1987,7 +1990,8 @@ class H3OutputHeads:
         audio: [N, 32]
     """
 
-    def __init__(self, gguf, row_tile=8, token_tile=16):
+    def __init__(self, gguf, row_tile=8, token_tile=16, audio_lora_factor=None):
+        self.audio_lora_factor = audio_lora_factor
         self.final_norm_weight = torch.as_tensor(
             read_checkpoint_vector(
                 gguf, "final_layer.norm.weight"
@@ -2059,7 +2063,10 @@ class H3OutputHeads:
         conditioned = normalized * (1.0 + scale) + shift
 
         video = self.video_out(conditioned) + self.video_bias
-        audio = self.audio_out(conditioned) + self.audio_bias
+        audio = self.audio_out(conditioned)
+        if self.audio_lora_factor is not None:
+            self.audio_lora_factor.add(conditioned, audio)
+        audio = audio + self.audio_bias
 
         if video.shape != (hidden.shape[0], 96):
             raise RuntimeError(f"Unexpected video output: {video.shape}")
