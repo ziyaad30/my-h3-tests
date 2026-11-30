@@ -377,3 +377,32 @@ class H3Ref2VAImageReferenceEncode:
             width, height, tuple(latent.shape),
         )
         return ([block], report)
+
+
+class H3Ref2VALoRADepthProfile(H3Ref2VALoRADiagnostic):
+    """Measure the connected Turbo LoRA at early, middle, and final depth."""
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {
+            "required": {
+                "ref2va_model": ("H3_REF2VA_MODEL",),
+                "lora": ("H3_LORA",),
+            }
+        }
+
+    FUNCTION = "run_profile"
+    CATEGORY = "MiniMax H3/Ref2VA"
+    TITLE = "H3 Ref2VA + Turbo LoRA Depth Profile"
+
+    @torch.inference_mode()
+    def run_profile(self, ref2va_model, lora):
+        reports = []
+        for block_index in (0, 24, 49):
+            report = super().run_diagnostic(
+                ref2va_model,
+                lora,
+                block_index=block_index,
+            )[0]
+            reports.append(report)
+        return ("\n\n".join(reports),)
