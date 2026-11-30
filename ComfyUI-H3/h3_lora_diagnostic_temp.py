@@ -1,7 +1,14 @@
-"""Temporary CPU-only H3 LoRA checkpoint inspector and adapter diagnostic."""
+"""Temporary independent H3 LoRA loader/compatibility probe.
+
+This node deliberately bypasses H3LoRALoader and H3LoRALoader_prototype.
+It opens the selected safetensors checkpoint itself, tries the supported
+adapter implementations, validates the complete checkpoint, and probes
+block 0 (plus Mystic global audio targets) on CPU.
+"""
 from __future__ import annotations
 
-import torch
+import traceback
+
 from safetensors import safe_open
 
 
@@ -16,101 +23,126 @@ class H3LoRADiagnostic_TEMP:
         if not files:
             files = ["<put H3 LoRA in models/loras>"]
         return {
-            "required": {"model": ("MODEL",)},
-            "optional": {"lora_name": (files,)},
+            "required": {
+                "lora_name": (files,),
+                "strength": ("FLOAT", {
+                    "default": 1.0, "min": 0.0, "max": 4.0, "step": 0.01
+                }),
+                "mystic_alpha": ("FLOAT", {
+                    "default": 16.0, "min": 0.001, "max": 128.0, "step": 0.5
+                }),
+                "mystic_swap_fc1_halves": ("BOOLEAN", {"default": False}),
+            }
         }
 
-    RETURN_TYPES = ("STRING",)
-    RETURN_NAMES = ("report",)
-    FUNCTION = "diagnose"
+    RETURN_TYPES = ("H3_LORA", "STRING")
+    RETURN_NAMES = ("adapter", "report")
+    FUNCTION = "load_and_probe"
     CATEGORY = "MiniMax H3/Temporary"
-    TITLE = "TEMP - H3 LoRA Checkpoint Inspector"
+    TITLE = "TEMP - Independent H3 LoRA Load Test"
     OUTPUT_NODE = True
 
     @staticmethod
-    def _inspect_checkpoint(lora_name):
+    def _checkpoint_summary(path):
+        with safe_open(str(path), framework="pt", device="cpu") as checkpoint:
+            keys = sorted(checkpoint.keys())
+            metadata = checkpoint.metadata() or {}
+            lines = [
+                f"FILE: {path.name}",
+                f"TENSOR_COUNT: {len(keys)}",
+                f"METADATA: {metadata!r}",
+                "FIRST_TENSORS:",
+            ]
+            for key in keys[:16]:
+                lines.append(f"  {key} {tuple(checkpoint.get_slice(key).get_shape())}")
+            if len(keys) > 16:
+                lines.append(f"  ... {len(keys) - 16} more tensors")
+        return lines, keys
+
+    @staticmethod
+    def _probe_adapter(adapter):
+        block = adapter.load_block("blocks", 0, "cpu")
+        if block is None:
+            raise RuntimeError("Adapter returned no transformer block 0.")
+        for method in ("add_qkv", "add_linear"):
+            if not callable(getattr(block, method, None)):
+                raise TypeError(f"Block adapter is missing callable {method}().")
+
+        details = [
+            f"ADAPTER_CLASS: {type(adapter).__name__}",
+            f"BLOCK_0_CLASS: {type(block).__name__}",
+            "BLOCK_0_INTERFACE: load_block + add_qkv + add_linear = PASS",
+        ]
+
+        if callable(getattr(adapter, "load_global", None)):
+            for target in ("audio_patch_proj", "final_layer.audio_out"):
+                factor = adapter.load_global(target, device="cpu")
+                if not callable(getattr(factor, "add", None)):
+                    raise TypeError(f"Global adapter {target} has no callable add().")
+                details.append(f"GLOBAL_{target}: load PASS")
+        return details
+
+    def load_and_probe(
+        self, lora_name, strength, mystic_alpha, mystic_swap_fc1_halves
+    ):
         import folder_paths
+        from .h3_lora import H3TurboLoRA
+        from .h3_mystic_lora import H3MysticLoRA
+
+        if lora_name.startswith("<put "):
+            return (None, "FAIL: No safetensors LoRA found in ComfyUI/models/loras.")
+
         path = folder_paths.get_full_path("loras", lora_name)
         if path is None:
-            raise FileNotFoundError(f"Could not resolve LoRA: {lora_name}")
+            return (None, f"FAIL: Could not resolve LoRA file: {lora_name}")
 
-        with safe_open(str(path), framework="pt", device="cpu") as f:
-            keys = sorted(f.keys())
-            metadata = f.metadata() or {}
-            lines = [
-                f"FILE:{lora_name}",
-                f"TENSORS:{len(keys)}",
-                "METADATA:" + (repr(metadata)[:500] if metadata else "none"),
-            ]
-            roots = {}
-            for key in keys:
-                root = key.split(".", 1)[0]
-                roots[root] = roots.get(root, 0) + 1
-            lines.append("ROOTS:" + ",".join(
-                f"{name}={count}" for name, count in sorted(roots.items())
-            ))
-
-            # Summarise factor naming and target paths without dumping hundreds of keys.
-            suffix_counts = {}
-            targets = {}
-            block_indices = set()
-            for key in keys:
-                if "lora" in key.lower() or key.lower().endswith((".up", ".down")):
-                    suffix = key.rsplit(".", 1)[-1]
-                    suffix_counts[suffix] = suffix_counts.get(suffix, 0) + 1
-                    marker = ".lora_"
-                    if marker in key:
-                        target = key.split(marker, 1)[0]
-                    else:
-                        target = key.rsplit(".", 1)[0]
-                    targets[target] = targets.get(target, 0) + 1
-                import re
-                for match in re.finditer(r"(?:blocks|transformer_blocks)\.(\d+)", key):
-                    block_indices.add(int(match.group(1)))
-
-            lines.append("FACTOR_SUFFIXES:" + (
-                ",".join(f"{k}={v}" for k, v in sorted(suffix_counts.items()))
-                if suffix_counts else "none_detected"
-            ))
-            lines.append(
-                "BLOCK_INDICES:" + (
-                    f"{min(block_indices)}-{max(block_indices)} ({len(block_indices)} unique)"
-                    if block_indices else "none_detected"
-                )
-            )
-            lines.append("TARGET_PATHS:")
-            for target, count in sorted(targets.items())[:32]:
-                lines.append(f"  {target} [{count} factor(s)]")
-            if len(targets) > 32:
-                lines.append(f"  ... {len(targets)-32} more target paths")
-
-            lines.append("SAMPLE_TENSORS:")
-            for key in keys[:24]:
-                lines.append(f"  {key} {tuple(f.get_slice(key).get_shape())}")
-            if len(keys) > 24:
-                lines.append(f"  ... {len(keys)-24} more tensors")
-
-            # Explicitly show signatures used by the current production detector.
-            turbo = any(k.startswith("transformer_blocks.0.attn.to_q.") for k in keys)
-            mystic = any(k.startswith("diffusion_model.blocks.0.attn.qkv_proj.") for k in keys)
-            lines.append(f"CURRENT_DETECTOR: turbo={turbo}, mystic={mystic}")
-            return "\n".join(lines)
-
-    def diagnose(self, model, lora_name=None):
+        report = ["H3 INDEPENDENT TEMPORARY LORA LOAD TEST"]
         try:
-            if lora_name and not lora_name.startswith("<put H3 LoRA"):
-                report = "H3 LORA CHECKPOINT INSPECTION\n" + self._inspect_checkpoint(lora_name)
-            else:
-                report = "H3 LORA CHECKPOINT INSPECTION\nNo checkpoint selected; showing attached model adapters only."
-            lora = getattr(model, "h3_lora", None)
-            if lora is None:
-                report += "\nATTACHED_MODEL: no H3 LoRA attached"
-            else:
-                adapters = tuple(getattr(lora, "adapters", (lora,)))
-                report += "\nATTACHED_MODEL: " + ",".join(
-                    type(adapter).__name__ for adapter in adapters
-                )
+            summary, keys = self._checkpoint_summary(path)
+            report.extend(summary)
+            report.append(
+                "SIGNATURES: "
+                f"turbo={any(k.startswith('transformer_blocks.0.attn.to_q.') for k in keys)}, "
+                f"mystic={any(k.startswith('diffusion_model.blocks.0.attn.qkv_proj.') for k in keys)}"
+            )
         except Exception as exc:
-            report = f"H3 LORA CHECKPOINT INSPECTION | FAIL:{type(exc).__name__}:{str(exc)[:240]}"
-        print("[H3 TEMP TEST] " + report, flush=True)
-        return (report,)
+            report.append(f"CHECKPOINT_READ_FAIL: {type(exc).__name__}: {exc}")
+            return (None, "\n".join(report))
+
+        attempts = (
+            (
+                "Mystic adapter",
+                lambda: H3MysticLoRA(
+                    path,
+                    strength=float(strength),
+                    alpha=float(mystic_alpha),
+                    swap_fc1=bool(mystic_swap_fc1_halves),
+                ),
+            ),
+            (
+                "Turbo adapter",
+                lambda: H3TurboLoRA(
+                    path,
+                    strength=float(strength),
+                    allow_compatible_filename=True,
+                ),
+            ),
+        )
+
+        errors = []
+        for label, construct in attempts:
+            try:
+                adapter = construct()
+                report.append(f"{label.upper()}_VALIDATION: PASS")
+                report.extend(self._probe_adapter(adapter))
+                report.append("RESULT: LOAD AND CPU BLOCK PROBE PASSED")
+                print("[H3 TEMP LOAD TEST] " + " | ".join(report), flush=True)
+                return (adapter, "\n".join(report))
+            except Exception as exc:
+                errors.append(f"{label}: {type(exc).__name__}: {exc}")
+                report.append(f"{label.upper()}_VALIDATION: FAIL")
+                report.append(f"  {type(exc).__name__}: {exc}")
+
+        report.append("RESULT: NO SUPPORTED ADAPTER COULD LOAD THIS CHECKPOINT")
+        print("[H3 TEMP LOAD TEST] " + " | ".join(report), flush=True)
+        return (None, "\n".join(report))
