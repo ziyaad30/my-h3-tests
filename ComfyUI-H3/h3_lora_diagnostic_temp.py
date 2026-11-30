@@ -16,8 +16,8 @@ class H3LoRADiagnostic_TEMP:
         if not files:
             files = ["<put H3 LoRA in models/loras>"]
         return {
-            "required": {"lora_name": (files,)},
-            "optional": {"model": ("MODEL",)},
+            "required": {"model": ("MODEL",)},
+            "optional": {"lora_name": (files,)},
         }
 
     RETURN_TYPES = ("STRING",)
@@ -96,18 +96,20 @@ class H3LoRADiagnostic_TEMP:
             lines.append(f"CURRENT_DETECTOR: turbo={turbo}, mystic={mystic}")
             return "\n".join(lines)
 
-    def diagnose(self, lora_name, model=None):
+    def diagnose(self, model, lora_name=None):
         try:
-            report = "H3 LORA CHECKPOINT INSPECTION\n" + self._inspect_checkpoint(lora_name)
-            if model is not None:
-                lora = getattr(model, "h3_lora", None)
-                if lora is None:
-                    report += "\nATTACHED_MODEL: no H3 LoRA attached"
-                else:
-                    adapters = tuple(getattr(lora, "adapters", (lora,)))
-                    report += "\nATTACHED_MODEL: " + ",".join(
-                        type(adapter).__name__ for adapter in adapters
-                    )
+            if lora_name and not lora_name.startswith("<put H3 LoRA"):
+                report = "H3 LORA CHECKPOINT INSPECTION\n" + self._inspect_checkpoint(lora_name)
+            else:
+                report = "H3 LORA CHECKPOINT INSPECTION\nNo checkpoint selected; showing attached model adapters only."
+            lora = getattr(model, "h3_lora", None)
+            if lora is None:
+                report += "\nATTACHED_MODEL: no H3 LoRA attached"
+            else:
+                adapters = tuple(getattr(lora, "adapters", (lora,)))
+                report += "\nATTACHED_MODEL: " + ",".join(
+                    type(adapter).__name__ for adapter in adapters
+                )
         except Exception as exc:
             report = f"H3 LORA CHECKPOINT INSPECTION | FAIL:{type(exc).__name__}:{str(exc)[:240]}"
         print("[H3 TEMP TEST] " + report, flush=True)
