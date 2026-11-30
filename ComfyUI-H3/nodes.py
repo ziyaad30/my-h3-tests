@@ -7,6 +7,7 @@ from .h3_model_loader import H3ModelLoader
 from .h3_model_loader_prototype import H3ModelLoader_prototype
 from .h3_lora_prototype import H3LoRALoader_prototype
 from .h3_sampler_prototype import H3Sampler_prototype
+from .h3_sampler_ref2v import H3Ref2VSampler
 from .h3_sampler_res_multistep_latent import H3SamplerResMultistepLatent
 from .h3_size import H3Size
 from .h3_text_encoder import H3Conditioning
@@ -23,6 +24,7 @@ NODE_CLASS_MAPPINGS = {
     "H3ModelLoader_prototype": H3ModelLoader_prototype,
     "H3LoRALoader_prototype": H3LoRALoader_prototype,
     "H3Sampler_prototype": H3Sampler_prototype,
+    "H3Ref2VSampler": H3Ref2VSampler,
     "H3SamplerResMultistepLatent": H3SamplerResMultistepLatent,
     "H3LoRALoader": H3LoRALoader,
     "H3LoRAStack": H3LoRAStackNode,
@@ -43,6 +45,7 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     "H3ModelLoader_prototype": "H3 Model Loader_prototype",
     "H3LoRALoader_prototype": "H3 LoRA Loader_prototype",
     "H3Sampler_prototype": "H3 Sampler_prototype",
+    "H3Ref2VSampler": "H3 Ref2V Sampler (RES Multistep)",
     "H3SamplerResMultistepLatent": "H3 Sampler (BETA)",
     "H3LoRALoader": "H3 LoRA Loader",
     "H3LoRAStack": "H3 LoRA Stack",
