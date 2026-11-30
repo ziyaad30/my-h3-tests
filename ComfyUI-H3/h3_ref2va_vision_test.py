@@ -700,6 +700,8 @@ class H3Ref2VAConditioning:
             or latent.shape[2] != 1
             or latent.shape[-2] < 2
             or latent.shape[-1] < 2
+            or latent.shape[-2] % 2
+            or latent.shape[-1] % 2
         ):
             raise ValueError(
                 f"Expected reference VAE latent [1, 24, 1, H, W], got {tuple(latent.shape)}."
