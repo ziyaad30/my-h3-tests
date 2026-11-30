@@ -406,3 +406,146 @@ class H3Ref2VALoRADepthProfile(H3Ref2VALoRADiagnostic):
             )[0]
             reports.append(report)
         return ("\n\n".join(reports),)
+
+
+
+class H3Ref2VALoRATailChainDiagnostic:
+    """Compare baseline and adapted execution across consecutive tail blocks."""
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {
+            "required": {
+                "ref2va_model": ("H3_REF2VA_MODEL",),
+                "lora": ("H3_LORA",),
+            }
+        }
+
+    RETURN_TYPES = ("STRING",)
+    RETURN_NAMES = ("report",)
+    FUNCTION = "run_chain"
+    CATEGORY = "MiniMax H3/Ref2VA"
+    TITLE = "H3 Ref2VA + Turbo LoRA Tail-Chain Test (Blocks 47-49)"
+
+    @torch.inference_mode()
+    def run_chain(self, ref2va_model, lora):
+        if getattr(ref2va_model, "closed", True):
+            raise RuntimeError("Ref2VA model handle is closed or invalid.")
+        gguf = getattr(ref2va_model, "gguf", None)
+        if gguf is None:
+            raise TypeError("Input is not a valid H3 Ref2VA model handle.")
+        if not callable(getattr(lora, "load_block", None)):
+            raise TypeError("Input does not implement the H3 LoRA block interface.")
+
+        lock = getattr(ref2va_model, "execution_lock", None)
+        if lock is None:
+            raise TypeError("Ref2VA model handle has no execution lock.")
+
+        with lock:
+            if getattr(ref2va_model, "closed", True) or ref2va_model.gguf is None:
+                raise RuntimeError("Ref2VA model was closed before diagnostic execution.")
+
+            seed = torch.full((1, 5376), 0.01, dtype=torch.float32)
+            modulation = torch.zeros((1, 6, 5376), dtype=torch.float32)
+            modulation[:, 2, :] = 0.1
+            modulation[:, 5, :] = 0.1
+            adaln_indices = torch.zeros((1,), dtype=torch.long)
+            positions = torch.zeros((1, 3), dtype=torch.float32)
+            inv_freq = read_checkpoint_vector(gguf, "rope.inv_freq")
+
+            # First execute the same consecutive tail blocks without LoRA.
+            baseline_hidden = seed.clone()
+            baseline_outputs = {}
+            for index in (47, 48, 49):
+                block = H3TransformerBlock(
+                    gguf, index, device="cpu", row_tile=128,
+                    token_tile=1, query_chunk=1, key_chunk=1, lora=None,
+                )
+                baseline_hidden = block(
+                    baseline_hidden, modulation.clone(), adaln_indices.clone(),
+                    positions.clone(), inv_freq.clone(),
+                )
+                if baseline_hidden.shape != seed.shape or not torch.isfinite(baseline_hidden).all().item():
+                    raise FloatingPointError(f"Baseline tail block {index} output is invalid.")
+                baseline_outputs[index] = baseline_hidden.clone()
+                del block
+
+            # Replay the exact same seed through the same blocks with LoRA.
+            adapted_hidden = seed.clone()
+            adapted_measurements = {}
+            adapted_outputs = {}
+            for index in (47, 48, 49):
+                block = H3TransformerBlock(
+                    gguf, index, device="cpu", row_tile=128,
+                    token_tile=1, query_chunk=1, key_chunk=1, lora=lora,
+                )
+                if block.lora is None:
+                    raise RuntimeError(f"The connected LoRA supplied no adapter for block {index}.")
+                measured = _MeasuredLoRABlock(block.lora)
+                block.lora = measured
+                adapted_hidden = block(
+                    adapted_hidden, modulation.clone(), adaln_indices.clone(),
+                    positions.clone(), inv_freq.clone(),
+                )
+                if adapted_hidden.shape != seed.shape or not torch.isfinite(adapted_hidden).all().item():
+                    raise FloatingPointError(f"LoRA tail block {index} output is invalid.")
+
+                missing = {"qkv", "out_proj", "fc1", "fc2"} - set(measured.measurements)
+                if missing:
+                    raise RuntimeError(
+                        f"Block {index} did not exercise LoRA targets: {', '.join(sorted(missing))}"
+                    )
+                adapted_measurements[index] = dict(measured.measurements)
+                adapted_outputs[index] = adapted_hidden.clone()
+                del block
+
+            strength = float(getattr(lora, "strength", 1.0))
+            if not math.isfinite(strength) or strength <= 0:
+                raise ValueError("Connected LoRA strength must be finite and greater than zero.")
+
+            lines = [
+                "MINIMAX H3 REF2VA + TURBO LORA THREE-BLOCK TAIL-CHAIN TEST",
+                "=" * 68,
+                f"Ref2VA checkpoint: {ref2va_model.path}",
+                f"LoRA checkpoint: {getattr(lora, 'path', '<adapter>')}",
+                f"LoRA strength: {strength:g}",
+                "Transformer blocks: 47 -> 48 -> 49",
+                "Execution device: CPU (streamed GGUF projections)",
+                f"Seed input shape: {tuple(seed.shape)}",
+                "",
+                "BASELINE VS ADAPTED OUTPUT AT EACH CONSECUTIVE BLOCK",
+                "-" * 68,
+            ]
+            for index in (47, 48, 49):
+                base = baseline_outputs[index].float()
+                adapted = adapted_outputs[index].float()
+                delta = adapted - base
+                base_rms = torch.sqrt(base.square().mean()).item()
+                adapted_rms = torch.sqrt(adapted.square().mean()).item()
+                delta_rms = torch.sqrt(delta.square().mean()).item()
+                delta_max = delta.abs().max().item()
+                if not all(math.isfinite(v) for v in (base_rms, adapted_rms, delta_rms, delta_max)):
+                    raise FloatingPointError(f"Non-finite comparison at tail block {index}.")
+                lines.extend([
+                    f"Block {index}: baseline_RMS={base_rms:.8g} | adapted_RMS={adapted_rms:.8g}",
+                    f"          chain_delta_RMS={delta_rms:.8g} | delta_max_abs={delta_max:.8g} | delta_vs_baseline={100.0 * delta_rms / max(base_rms, 1e-12):.6f}%",
+                    "          adapter deltas: " + " | ".join(
+                        f"{name}={adapted_measurements[index][name][0]:.8g}"
+                        for name in ("qkv", "out_proj", "fc1", "fc2")
+                    ),
+                ])
+
+            final_delta = adapted_outputs[49].float() - baseline_outputs[49].float()
+            final_delta_rms = torch.sqrt(final_delta.square().mean()).item()
+            if final_delta_rms <= 0 or not math.isfinite(final_delta_rms):
+                raise FloatingPointError("The adapted three-block tail chain produced no finite output change.")
+
+            lines.extend([
+                "",
+                "PASS: baseline and LoRA paths used the same synthetic seed and consecutive blocks.",
+                "PASS: LoRA adapters were exercised at blocks 47, 48 and 49.",
+                "PASS: the final comparison includes propagated changes from earlier blocks in this three-block chain.",
+                "Scope: three consecutive tail blocks from a synthetic seed; not a full 50-block model pass or generation.",
+            ])
+            log.info("Ref2VA Turbo LoRA three-block tail-chain diagnostic passed at strength %.4g", strength)
+            return ("\n".join(lines),)
