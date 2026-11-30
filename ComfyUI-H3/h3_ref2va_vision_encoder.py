@@ -1,11 +1,10 @@
-"""Qwen3-VL/mmproj integration test for the MiniMax H3 Ref2VA path.
+"""Qwen3-VL/mmproj integration for the MiniMax H3 Ref2VA path.
 
-This node deliberately tests the user's llama-cpp-python multimodal route:
-Qwen25VLChatHandler + Qwen3-VL GGUF + mmproj GGUF + image_url messages.
-
-It returns the Qwen vision-language response as STRING. It is an API and
-image-ingestion test, NOT H3 Ref2VA transformer conditioning; hidden-state
-extraction and H3 modality tags are a separate implementation step.
+H3Ref2VAQwenVisionTest verifies image ingestion and returns a generated
+vision-language description. H3Ref2VAQwenVisionConditioning instead evaluates
+the H3-style raw image/prompt presentation, captures the actual Qwen3-VL-4B
+hidden states through the project's modified llama_cpp binding, and applies
+the existing H3 ClipProj projection. It does not generate an assistant reply.
 """
 
 from __future__ import annotations
