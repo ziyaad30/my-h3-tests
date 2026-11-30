@@ -631,11 +631,22 @@ class H3InferenceEngine:
         self.video_projection = H3PatchProjection(
             gguf, "video", row_tile=CPU_ROW_TILE, token_tile=TOKEN_TILE
         )
+        load_global_lora = getattr(self.lora, "load_global", None)
+        audio_patch_lora = (
+            load_global_lora("audio_patch_proj", "cpu")
+            if callable(load_global_lora) else None
+        )
+        audio_output_lora = (
+            load_global_lora("final_layer.audio_out", "cpu")
+            if callable(load_global_lora) else None
+        )
         self.audio_projection = H3PatchProjection(
-            gguf, "audio", row_tile=CPU_ROW_TILE, token_tile=TOKEN_TILE
+            gguf, "audio", row_tile=CPU_ROW_TILE, token_tile=TOKEN_TILE,
+            lora=audio_patch_lora,
         )
         self.output_heads = H3OutputHeads(
-            gguf, row_tile=CPU_ROW_TILE, token_tile=TOKEN_TILE
+            gguf, row_tile=CPU_ROW_TILE, token_tile=TOKEN_TILE,
+            audio_lora=audio_output_lora,
         )
 
         log.debug("Projecting Qwen conditioning through H3 condition_proj.")
@@ -926,7 +937,8 @@ class H3InferenceEngine:
                     block.lora = self.lora.load_block(
                         "blocks", block.block_index, block.device
                     )
-                    block.lora.print_diagnostics = block.print_internal_diagnostics
+                    if block.lora is not None:
+                        block.lora.print_diagnostics = block.print_internal_diagnostics
 
                 # hidden stays in CPU RAM between blocks. The active block
                 # computes on CUDA and returns its output to CPU.
