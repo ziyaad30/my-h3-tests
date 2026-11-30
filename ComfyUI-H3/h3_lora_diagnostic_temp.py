@@ -1,118 +1,114 @@
-"""Temporary compact H3 LoRA diagnostic. CPU-only; no denoising or model mutation."""
+"""Temporary CPU-only H3 LoRA checkpoint inspector and adapter diagnostic."""
 from __future__ import annotations
+
 import torch
+from safetensors import safe_open
 
 
 class H3LoRADiagnostic_TEMP:
     @classmethod
     def INPUT_TYPES(cls):
-        return {"required": {"model": ("MODEL",)}}
+        import folder_paths
+        files = [
+            name for name in folder_paths.get_filename_list("loras")
+            if name.lower().endswith(".safetensors")
+        ]
+        if not files:
+            files = ["<put H3 LoRA in models/loras>"]
+        return {
+            "required": {"lora_name": (files,)},
+            "optional": {"model": ("MODEL",)},
+        }
 
     RETURN_TYPES = ("STRING",)
     RETURN_NAMES = ("report",)
     FUNCTION = "diagnose"
     CATEGORY = "MiniMax H3/Temporary"
-    TITLE = "TEMP - H3 LoRA Compatibility Test (All Blocks)"
+    TITLE = "TEMP - H3 LoRA Checkpoint Inspector"
     OUTPUT_NODE = True
 
     @staticmethod
-    def _exercise(block, index):
-        cases = (
-            ("qkv", "add_qkv", (2, 5376), (2, 21504), None),
-            ("out", "add_linear", (2, 7168), (2, 5376), "out_proj"),
-            ("fc1", "add_linear", (2, 5376), (2, 28672), "fc1"),
-            ("fc2", "add_linear", (2, 14336), (2, 5376), "fc2"),
-        )
-        passed = []
-        generator = torch.Generator(device="cpu").manual_seed(4100 + int(index))
-        for label, method_name, in_shape, out_shape, projection in cases:
-            x = torch.randn(in_shape, generator=generator, dtype=torch.float32)
-            output = torch.zeros(out_shape, dtype=torch.float32)
-            method = getattr(block, method_name)
-            if projection is None:
-                method(x, output)
-            else:
-                method(projection, x, output)
-            if not bool(torch.isfinite(output).all().item()):
-                raise RuntimeError(label + "_NONFINITE")
-            if not bool(torch.count_nonzero(output).item()):
-                raise RuntimeError(label + "_ZERO_DELTA")
-            passed.append(label)
-        return ",".join(passed)
+    def _inspect_checkpoint(lora_name):
+        import folder_paths
+        path = folder_paths.get_full_path("loras", lora_name)
+        if path is None:
+            raise FileNotFoundError(f"Could not resolve LoRA: {lora_name}")
 
-    @staticmethod
-    def _globals(adapter):
-        method = getattr(adapter, "load_global", None)
-        if not callable(method):
-            return "NO_GLOBAL_API"
-        passed = []
-        generator = torch.Generator(device="cpu").manual_seed(991)
-        for target, width_in, width_out in (
-            ("audio_patch_proj", 32, 5376),
-            ("final_layer.audio_out", 5376, 32),
-        ):
-            factor = method(target, "cpu")
-            if factor is None:
-                continue
-            x = torch.randn((2, width_in), generator=generator)
-            output = torch.zeros((2, width_out), dtype=torch.float32)
-            factor.add(x, output)
-            if not bool(torch.isfinite(output).all().item()):
-                raise RuntimeError(target + "_NONFINITE")
-            if not bool(torch.count_nonzero(output).item()):
-                raise RuntimeError(target + "_ZERO_DELTA")
-            passed.append(target)
-            del factor, x, output
-        return ",".join(passed) if passed else "none_present"
+        with safe_open(str(path), framework="pt", device="cpu") as f:
+            keys = sorted(f.keys())
+            metadata = f.metadata() or {}
+            lines = [
+                f"FILE:{lora_name}",
+                f"TENSORS:{len(keys)}",
+                "METADATA:" + (repr(metadata)[:500] if metadata else "none"),
+            ]
+            roots = {}
+            for key in keys:
+                root = key.split(".", 1)[0]
+                roots[root] = roots.get(root, 0) + 1
+            lines.append("ROOTS:" + ",".join(
+                f"{name}={count}" for name, count in sorted(roots.items())
+            ))
 
-    def diagnose(self, model):
-        try:
-            lora = getattr(model, "h3_lora", None)
-            if lora is None:
-                return ("FAIL: no H3 LoRA attached to MODEL",)
-            adapters = tuple(getattr(lora, "adapters", (lora,)))
-            reports = []
-            for number, adapter in enumerate(adapters, 1):
-                label = type(adapter).__name__
-                passed_blocks = []
-                failures = []
-                for index in range(50):
-                    try:
-                        block = adapter.load_block("blocks", index, "cpu")
-                        if block is None:
-                            failures.append(f"{index}:NO_BLOCK")
-                            continue
-                        result = self._exercise(block, index)
-                        passed_blocks.append(index)
-                        del block
-                    except Exception as exc:
-                        message = str(exc).replace("\\n", " ").replace("|", "/")
-                        if len(message) > 70:
-                            message = message[:67] + "..."
-                        failures.append(f"{index}:{type(exc).__name__}:{message}")
-                try:
-                    global_result = self._globals(adapter)
-                except Exception as exc:
-                    global_result = f"FAIL:{type(exc).__name__}:{str(exc)[:70]}"
-                ranges = []
-                if passed_blocks:
-                    start = previous = passed_blocks[0]
-                    for value in passed_blocks[1:]:
-                        if value != previous + 1:
-                            ranges.append(f"{start}-{previous}" if start != previous else str(start))
-                            start = value
-                        previous = value
-                    ranges.append(f"{start}-{previous}" if start != previous else str(start))
-                block_summary = ",".join(ranges) if ranges else "none"
-                fail_summary = ";".join(failures[:4]) if failures else "none"
-                if len(failures) > 4:
-                    fail_summary += f";+{len(failures)-4} more"
-                reports.append(
-                    f"{number}:{label} BLOCKS_OK:{len(passed_blocks)}/50[{block_summary}] "
-                    f"FAIL:{fail_summary} GLOBAL:{global_result}"
+            # Summarise factor naming and target paths without dumping hundreds of keys.
+            suffix_counts = {}
+            targets = {}
+            block_indices = set()
+            for key in keys:
+                if "lora" in key.lower() or key.lower().endswith((".up", ".down")):
+                    suffix = key.rsplit(".", 1)[-1]
+                    suffix_counts[suffix] = suffix_counts.get(suffix, 0) + 1
+                    marker = ".lora_"
+                    if marker in key:
+                        target = key.split(marker, 1)[0]
+                    else:
+                        target = key.rsplit(".", 1)[0]
+                    targets[target] = targets.get(target, 0) + 1
+                import re
+                for match in re.finditer(r"(?:blocks|transformer_blocks)\.(\d+)", key):
+                    block_indices.add(int(match.group(1)))
+
+            lines.append("FACTOR_SUFFIXES:" + (
+                ",".join(f"{k}={v}" for k, v in sorted(suffix_counts.items()))
+                if suffix_counts else "none_detected"
+            ))
+            lines.append(
+                "BLOCK_INDICES:" + (
+                    f"{min(block_indices)}-{max(block_indices)} ({len(block_indices)} unique)"
+                    if block_indices else "none_detected"
                 )
-            report = "H3 LoRA TEST | " + " || ".join(reports)
+            )
+            lines.append("TARGET_PATHS:")
+            for target, count in sorted(targets.items())[:32]:
+                lines.append(f"  {target} [{count} factor(s)]")
+            if len(targets) > 32:
+                lines.append(f"  ... {len(targets)-32} more target paths")
+
+            lines.append("SAMPLE_TENSORS:")
+            for key in keys[:24]:
+                lines.append(f"  {key} {tuple(f.get_slice(key).get_shape())}")
+            if len(keys) > 24:
+                lines.append(f"  ... {len(keys)-24} more tensors")
+
+            # Explicitly show signatures used by the current production detector.
+            turbo = any(k.startswith("transformer_blocks.0.attn.to_q.") for k in keys)
+            mystic = any(k.startswith("diffusion_model.blocks.0.attn.qkv_proj.") for k in keys)
+            lines.append(f"CURRENT_DETECTOR: turbo={turbo}, mystic={mystic}")
+            return "\\n".join(lines)
+
+    def diagnose(self, lora_name, model=None):
+        try:
+            report = "H3 LORA CHECKPOINT INSPECTION\\n" + self._inspect_checkpoint(lora_name)
+            if model is not None:
+                lora = getattr(model, "h3_lora", None)
+                if lora is None:
+                    report += "\\nATTACHED_MODEL: no H3 LoRA attached"
+                else:
+                    adapters = tuple(getattr(lora, "adapters", (lora,)))
+                    report += "\\nATTACHED_MODEL: " + ",".join(
+                        type(adapter).__name__ for adapter in adapters
+                    )
         except Exception as exc:
-            report = f"H3 LoRA TEST | FAIL:{type(exc).__name__}:{str(exc)[:160]}"
+            report = f"H3 LORA CHECKPOINT INSPECTION | FAIL:{type(exc).__name__}:{str(exc)[:240]}"
         print("[H3 TEMP TEST] " + report, flush=True)
         return (report,)
