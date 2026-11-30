@@ -29,6 +29,8 @@ Supported GGML types:
     0  F32
     1  F16
     10 Q2_K
+    11 Q3_K
+    12 Q4_K
     30 BF16
 """
 
