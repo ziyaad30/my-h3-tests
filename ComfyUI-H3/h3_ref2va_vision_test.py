@@ -13,6 +13,8 @@ from PIL import Image
 import folder_paths
 import llama_cpp.llama_cpp as llama_binding
 
+from .h3_text_encoder import _load_projection
+
 
 log = logging.getLogger("MiniMax H3")
 
@@ -20,7 +22,7 @@ log = logging.getLogger("MiniMax H3")
 REF2VA_QWEN3_VL_FEATURE_WIDTH = 5120
 
 
-def _inspect_multimodal_layer_output(llm):
+def _inspect_multimodal_layer_output(llm, include_values=False):
     """Copy the native layer buffer while the prompt-prefill output is live."""
     native_fn = getattr(llama_binding, "llama_get_layer_output", None)
     if native_fn is None:
@@ -48,12 +50,17 @@ def _inspect_multimodal_layer_output(llm):
             ctypes.POINTER(ctypes.c_float * total),
         ).contents
         values = np.ctypeslib.as_array(raw).copy()
-        return {
+        result = {
             "available": True,
             "tokens": token_count.value,
             "width": embedding_width.value,
             "finite": bool(np.isfinite(values).all()),
         }
+        if include_values:
+            result["values"] = torch.from_numpy(
+                values.reshape(token_count.value, embedding_width.value)
+            )
+        return result
     except Exception as exc:
         detail = " ".join(str(exc).split())
         if len(detail) > 180:
@@ -127,7 +134,9 @@ class _LayerCaptureMTMDProxy:
                 chunk_tokens = self._module.mtmd_input_chunk_get_n_tokens(chunk)
                 self._image_captures.append({
                     "chunk_tokens": int(chunk_tokens),
-                    "snapshot": _inspect_multimodal_layer_output(self._llm),
+                    "snapshot": _inspect_multimodal_layer_output(
+                        self._llm, include_values=True
+                    ),
                 })
         return result
 
@@ -173,17 +182,23 @@ class H3Ref2VAQwenVisionTest:
                         "multiline": True,
                     },
                 ),
+                "clip_projection": (
+                    folder_paths.get_filename_list("clip_projections")
+                    or ["<put mmh3-4b-ClipProj-v3.1.safetensors in models/clip_projections>"],
+                ),
             }
         }
 
-    RETURN_TYPES = ("STRING", "STRING")
-    RETURN_NAMES = ("vision_output", "report")
+    RETURN_TYPES = ("STRING", "STRING", "H3_REF2VA_VISION_FEATURES")
+    RETURN_NAMES = ("vision_output", "report", "projected_image_features")
     FUNCTION = "run_vision_test"
     CATEGORY = "MiniMax H3/Ref2VA/Test"
     TITLE = "Ref2VA Qwen3-VL Vision Test"
 
     @torch.inference_mode()
-    def run_vision_test(self, image, qwen_model, mmproj_model, question):
+    def run_vision_test(
+        self, image, qwen_model, mmproj_model, question, clip_projection
+    ):
         if qwen_model.startswith("<put ") or mmproj_model.startswith("<put "):
             raise RuntimeError(
                 "Qwen3-VL GGUF or mmproj was not found. Place the language "
@@ -205,6 +220,19 @@ class H3Ref2VAQwenVisionTest:
             raise FileNotFoundError(f"Could not resolve Qwen3-VL mmproj: {mmproj_model}")
         if not question.strip():
             raise ValueError("Question cannot be empty.")
+        if clip_projection.startswith("<put "):
+            raise RuntimeError(
+                "The H3 4B ClipProj file was not found. Place "
+                "mmh3-4b-ClipProj-v3.1.safetensors in "
+                "ComfyUI/models/clip_projections and refresh ComfyUI."
+            )
+        projection_path = folder_paths.get_full_path(
+            "clip_projections", clip_projection
+        )
+        if projection_path is None:
+            raise FileNotFoundError(
+                f"Could not resolve ClipProj file: {clip_projection}"
+            )
 
         # Use the first image in the IMAGE batch; encode through the normal
         # Qwen3-VL chat handler so the mmproj is actually exercised.
@@ -337,6 +365,11 @@ class H3Ref2VAQwenVisionTest:
                 "Capture scope: latest native decode only; earlier prompt chunks may not be retained.",
             )
 
+        projected_image_features = None
+        projection_report = (
+            f"ClipProj: {os.path.basename(projection_path)}",
+            "ClipProj projection: NOT RUN (no image-chunk hidden states captured)",
+        )
         if image_chunk_captures:
             last_image_chunk = image_chunk_captures[-1]
             image_chunk_snapshot = last_image_chunk["snapshot"]
@@ -358,6 +391,43 @@ class H3Ref2VAQwenVisionTest:
                     "Image-chunk scope: snapshot taken immediately after the image helper returns; "
                     "if the helper uses multiple native decodes, this is only its final decode.",
                 )
+                raw_image_features = image_chunk_snapshot.get("values")
+                if (
+                    isinstance(raw_image_features, torch.Tensor)
+                    and image_chunk_snapshot.get("finite") is True
+                    and raw_image_features.ndim == 2
+                    and raw_image_features.shape[1] == 2560
+                ):
+                    projection = _load_projection(projection_path)
+                    matrix, mean_in, std_in, mean_out, std_out, sink_out = projection
+                    normalized = (raw_image_features.float() - mean_in) / std_in
+                    projected_image_features = (
+                        (normalized @ matrix) * std_out + mean_out
+                    ).contiguous().cpu()
+                    del projection, matrix, mean_in, std_in, mean_out, std_out, sink_out
+                    if (
+                        projected_image_features.shape
+                        != (raw_image_features.shape[0], 5120)
+                        or not bool(torch.isfinite(projected_image_features).all().item())
+                    ):
+                        raise RuntimeError(
+                            "ClipProj produced invalid image features: "
+                            f"{tuple(projected_image_features.shape)}"
+                        )
+                    projection_report = (
+                        f"ClipProj: {os.path.basename(projection_path)}",
+                        "ClipProj input: 2560 features (Qwen3-VL-4B)",
+                        "ClipProj output: "
+                        f"{tuple(projected_image_features.shape)}",
+                        "ClipProj projection: PASS (same W/statistics as H3 FL2VA encoder)",
+                        "sink_out: deliberately not applied to this isolated image chunk; "
+                        "it belongs at the first position of the complete conditioning sequence.",
+                    )
+                else:
+                    projection_report = (
+                        f"ClipProj: {os.path.basename(projection_path)}",
+                        "ClipProj projection: NOT RUN (image snapshot is not finite 2560-wide features)",
+                    )
         else:
             image_chunk_lines = (
                 "Image chunks captured: 0",
@@ -402,7 +472,15 @@ class H3Ref2VAQwenVisionTest:
                 "Language-model GPU layers: 0 (mmproj backend uses its configured default)",
                 "Scope: Qwen3-VL-4B vision smoke test only.",
                 "Handler compatibility: confirmed only if this image request returns successfully.",
-                "H3 32B 50th-layer features and H3 ClipProj: NOT TESTED.",
+                *projection_report,
+                "Scope: projected image-chunk smoke test only; full Ref2VA text/image sequence packing, "
+                "vision/text tags, positions and H3 sampling are not implemented by this test node.",
             )
         )
-        return (answer.strip(), report)
+        if projected_image_features is None:
+            raise RuntimeError(
+                "Qwen3-VL image request succeeded, but no finite 2560-wide image-chunk "
+                "feature tensor was available for ClipProj. See the diagnostic report: "
+                + report
+            )
+        return (answer.strip(), report, projected_image_features)
