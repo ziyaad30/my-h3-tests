@@ -716,7 +716,7 @@ class H3Ref2VAConditioning:
             "minimax_refs": [{"kind": "image", "latent": latent}],
         }
         conditioning = [[embeddings.unsqueeze(0), metadata]]
-        report = "\\n".join((
+        report = "\n".join((
             "H3 REF2VA CONDITIONING ASSEMBLY",
             f"Qwen sequence: {tuple(embeddings.shape)}",
             f"Modality tags: VIDEO=0 ({int((tags == 0).sum())}), TEXT=1 ({int((tags == 1).sum())})",
