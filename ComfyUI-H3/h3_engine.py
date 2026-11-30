@@ -353,6 +353,11 @@ def build_packed_layout(
                 f"got {tuple(latent.shape)}."
             )
         ref_h, ref_w = int(latent.shape[-2]), int(latent.shape[-1])
+        if ref_h % 2 or ref_w % 2:
+            raise ValueError(
+                f"Reference image {index + 1} latent height and width must be even, "
+                f"got {ref_h}x{ref_w}."
+            )
         ref_coordinates, _ = frame_grid(ref_h, ref_w)
         count = ref_coordinates.shape[0]
         start, end = row, row + count
