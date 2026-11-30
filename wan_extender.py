@@ -32,8 +32,8 @@ class WanExtenderLatentContinuation:
             }
         }
 
-    RETURN_TYPES = ("LATENT", "INT")
-    RETURN_NAMES = ("latent", "overlap_frames")
+    RETURN_TYPES = ("LATENT", "INT", "STRING")
+    RETURN_NAMES = ("latent", "overlap_frames", "debug")
     FUNCTION = "build"
     CATEGORY = "WAN_EXTENDER/latent"
 
@@ -81,13 +81,61 @@ class WanExtenderLatentContinuation:
         noise_mask[:, :, :context_slots] = 0.0
 
         overlap_frames = (context_slots - 1) * 4 + 1
-        log.info(
-            "Prepared Wan 2.2 TI2V-5B continuation: context_slots=%d, total_slots=%d, overlap_frames=%d",
-            context_slots,
-            total_slots,
-            overlap_frames,
-        )
-        return ({"samples": latent, "noise_mask": noise_mask}, overlap_frames)
+        output_latent = {"samples": latent, "noise_mask": noise_mask}
+
+        def tensor_stats(name, tensor):
+            values = tensor.detach().to(dtype=torch.float32)
+            finite = torch.isfinite(values)
+            safe = values[finite]
+            if safe.numel():
+                global_line = (
+                    f"{name}: shape={tuple(tensor.shape)}, dtype={tensor.dtype}, "
+                    f"device={tensor.device}, finite={int(finite.sum().item())}/{tensor.numel()}, "
+                    f"min={safe.min().item():.6f}, max={safe.max().item():.6f}, "
+                    f"mean={safe.mean().item():.6f}, std={safe.std(unbiased=False).item():.6f}"
+                )
+            else:
+                global_line = (
+                    f"{name}: shape={tuple(tensor.shape)}, dtype={tensor.dtype}, "
+                    f"device={tensor.device}, finite=0/{tensor.numel()}"
+                )
+
+            # Per-channel statistics are useful for checking Wan's 48-channel
+            # latent normalization without changing the latent values.
+            channel_view = values.movedim(1, 0).reshape(values.shape[1], -1)
+            channel_finite = torch.isfinite(channel_view)
+            channel_means = []
+            channel_stds = []
+            for channel in range(channel_view.shape[0]):
+                channel_values = channel_view[channel][channel_finite[channel]]
+                if channel_values.numel():
+                    channel_means.append(f"{channel_values.mean().item():.5f}")
+                    channel_stds.append(f"{channel_values.std(unbiased=False).item():.5f}")
+                else:
+                    channel_means.append("nan")
+                    channel_stds.append("nan")
+            return (
+                global_line
+                + "\\n  channel_mean[0..47]=[" + ", ".join(channel_means) + "]"
+                + "\\n  channel_std[0..47]=[" + ", ".join(channel_stds) + "]"
+            )
+
+        debug = "\\n".join([
+            "WAN EXTENDER TI2V-5B CONTINUATION DEBUG",
+            f"length_frames={length}",
+            f"total_temporal_slots={total_slots}",
+            f"context_slots_copied={context_slots}",
+            f"overlap_frames_reported={overlap_frames}",
+            f"previous_latent_shape={tuple(previous.shape)}",
+            f"output_latent_shape={tuple(latent.shape)}",
+            f"noise_mask_shape={tuple(noise_mask.shape)}",
+            f"noise_mask_prefix_zero={context_slots} slots; remaining_slots_noised={total_slots-context_slots}",
+            tensor_stats("PREVIOUS_LATENT", previous),
+            tensor_stats("CONSTRUCTED_CONTINUATION_LATENT", latent),
+            "NOTE: statistics only; no normalization or latent values were modified for debugging.",
+        ])
+        log.info("%s", debug)
+        return (output_latent, overlap_frames, debug)
 
 
 class WanExtenderTrimLatent:
