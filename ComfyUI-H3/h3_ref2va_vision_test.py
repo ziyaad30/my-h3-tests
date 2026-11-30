@@ -632,7 +632,7 @@ class H3Ref2VAQwenVisionTest:
                 "were missing, partial, non-finite, or not 2560-wide)"
             )
 
-        report = report + "\\n" + "\\n".join(sequence_lines)
+        report = report + "\n" + "\n".join(sequence_lines)
         if ref2va_conditioning is None:
             raise RuntimeError(
                 "The image smoke test passed, but a complete ordered Ref2VA "
