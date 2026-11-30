@@ -66,9 +66,8 @@ class WanExtenderLatentContinuation:
         batch, channels, _, height, width = previous.shape
         latent_shape = (batch, channels, total_slots, height, width)
 
-        # Wan22ImageToVideoLatent stores samples in VAE latent space: unconditioned
-        # zero latents are converted with Wan22.process_out(), while encoded image
-        # latents are kept as-is. KSampler's noise_mask then protects the clean prefix.
+        # Keep the full copied prefix intact for KSampler. Trimming happens only
+        # on the sampled output, in WanExtenderTrimLatent.
         latent = comfy.latent_formats.Wan22().process_out(
             torch.zeros(latent_shape, device=previous.device, dtype=previous.dtype)
         )
@@ -81,7 +80,6 @@ class WanExtenderLatentContinuation:
         )
         noise_mask[:, :, :context_slots] = 0.0
 
-        # Wan's temporal compression maps T latent slots to 4*(T-1)+1 frames.
         overlap_frames = (context_slots - 1) * 4 + 1
         log.info(
             "Prepared Wan 2.2 TI2V-5B continuation: context_slots=%d, total_slots=%d, overlap_frames=%d",
@@ -90,6 +88,73 @@ class WanExtenderLatentContinuation:
             overlap_frames,
         )
         return ({"samples": latent, "noise_mask": noise_mask}, overlap_frames)
+
+
+class WanExtenderTrimLatent:
+    """Trim the beginning of a sampled continuation latent, never the source latent."""
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {
+            "required": {
+                "latent": ("LATENT",),
+                "trim_start_frames": ("INT", {
+                    "default": 12,
+                    "min": 0,
+                    "max": 120,
+                    "step": 4,
+                    "tooltip": "Video frames to remove from the beginning. Wan temporal latents require multiples of 4.",
+                }),
+            }
+        }
+
+    RETURN_TYPES = ("LATENT",)
+    RETURN_NAMES = ("latent",)
+    FUNCTION = "trim"
+    CATEGORY = "WAN_EXTENDER/latent"
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, trim_start_frames, **kwargs):
+        if trim_start_frames < 0 or trim_start_frames > 120 or trim_start_frames % 4:
+            return "trim_start_frames must be a multiple of 4 between 0 and 120."
+        return True
+
+    def trim(self, latent, trim_start_frames):
+        samples = latent.get("samples")
+        if not isinstance(samples, torch.Tensor) or samples.ndim != 5:
+            raise ValueError("Expected latent['samples'] shaped [B, C, T, H, W].")
+        if samples.shape[1] != 48:
+            raise ValueError(
+                f"Expected 48-channel Wan 2.2 TI2V-5B latents; received {samples.shape[1]} channels."
+            )
+
+        slots_to_trim = trim_start_frames // 4
+        if slots_to_trim >= samples.shape[2]:
+            raise ValueError(
+                f"Cannot trim {trim_start_frames} frames ({slots_to_trim} latent slots) "
+                f"from a latent containing only {samples.shape[2]} temporal slots."
+            )
+
+        # Wan temporal compression: removing N*4 frames means dropping N
+        # leading latent slots. For 12 frames, slot 0..2 are removed and slot 3
+        # becomes the first slot, preserving the frame-13 boundary.
+        result = dict(latent)
+        result["samples"] = samples[:, :, slots_to_trim:, :, :].contiguous()
+
+        # Keep any temporal mask aligned with the cropped latent.
+        noise_mask = result.get("noise_mask")
+        if isinstance(noise_mask, torch.Tensor) and noise_mask.ndim >= 3:
+            if noise_mask.shape[2] == samples.shape[2]:
+                result["noise_mask"] = noise_mask[:, :, slots_to_trim:, ...].contiguous()
+
+        log.info(
+            "Trimmed Wan continuation output: removed=%d video frames (%d latent slots), "
+            "remaining_slots=%d",
+            trim_start_frames,
+            slots_to_trim,
+            result["samples"].shape[2],
+        )
+        return (result,)
 
 
 class WanExtenderStitchFrames:
@@ -152,10 +217,12 @@ class WanExtenderStitchFrames:
 
 NODE_CLASS_MAPPINGS = {
     "WanExtenderLatentContinuation": WanExtenderLatentContinuation,
+    "WanExtenderTrimLatent": WanExtenderTrimLatent,
     "WanExtenderStitchFrames": WanExtenderStitchFrames,
 }
 
 NODE_DISPLAY_NAME_MAPPINGS = {
     "WanExtenderLatentContinuation": "WAN EXTENDER · TI2V-5B Latent Continuation",
+    "WanExtenderTrimLatent": "WAN EXTENDER · Trim Continuation Latent",
     "WanExtenderStitchFrames": "WAN EXTENDER · Stitch Frames",
 }
