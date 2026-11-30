@@ -94,18 +94,18 @@ class H3LoRADiagnostic_TEMP:
             turbo = any(k.startswith("transformer_blocks.0.attn.to_q.") for k in keys)
             mystic = any(k.startswith("diffusion_model.blocks.0.attn.qkv_proj.") for k in keys)
             lines.append(f"CURRENT_DETECTOR: turbo={turbo}, mystic={mystic}")
-            return "\\n".join(lines)
+            return "\n".join(lines)
 
     def diagnose(self, lora_name, model=None):
         try:
-            report = "H3 LORA CHECKPOINT INSPECTION\\n" + self._inspect_checkpoint(lora_name)
+            report = "H3 LORA CHECKPOINT INSPECTION\n" + self._inspect_checkpoint(lora_name)
             if model is not None:
                 lora = getattr(model, "h3_lora", None)
                 if lora is None:
-                    report += "\\nATTACHED_MODEL: no H3 LoRA attached"
+                    report += "\nATTACHED_MODEL: no H3 LoRA attached"
                 else:
                     adapters = tuple(getattr(lora, "adapters", (lora,)))
-                    report += "\\nATTACHED_MODEL: " + ",".join(
+                    report += "\nATTACHED_MODEL: " + ",".join(
                         type(adapter).__name__ for adapter in adapters
                     )
         except Exception as exc:
