@@ -346,8 +346,12 @@ class H3Ref2VAQwenVisionTest:
         finally:
             llm.close()
 
-        if not isinstance(answer, str) or not answer.strip():
-            raise RuntimeError("Qwen3-VL returned no text for the image.")
+        answer_text_available = isinstance(answer, str) and bool(answer.strip())
+        if not answer_text_available:
+            # This node diagnoses multimodal prompt evaluation and hidden
+            # states; generated natural-language text is not a success
+            # criterion. Some handlers/models legitimately yield no text.
+            answer = "[Image request completed; Qwen returned no generated text.]"
 
         if not image_capture.get("available"):
             capture_lines = (
@@ -487,6 +491,7 @@ class H3Ref2VAQwenVisionTest:
                 f"Vision projector: {os.path.basename(mmproj_path)}",
                 f"Chat handler: {handler_name}",
                 "Multimodal image request: PASS",
+                f"Generated response text: {'AVAILABLE' if answer_text_available else 'EMPTY (non-fatal for this feature diagnostic)'}",
                 *capture_lines,
                 *image_chunk_lines,
                 width_line,
