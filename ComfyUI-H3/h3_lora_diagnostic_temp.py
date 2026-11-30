@@ -7,7 +7,7 @@ block 0 (plus Mystic global audio targets) on CPU.
 """
 from __future__ import annotations
 
-import traceback
+from pathlib import Path
 
 from safetensors import safe_open
 
@@ -44,6 +44,7 @@ class H3LoRADiagnostic_TEMP:
 
     @staticmethod
     def _checkpoint_summary(path):
+        path = Path(path)
         with safe_open(str(path), framework="pt", device="cpu") as checkpoint:
             keys = sorted(checkpoint.keys())
             metadata = checkpoint.metadata() or {}
@@ -96,6 +97,7 @@ class H3LoRADiagnostic_TEMP:
         if path is None:
             return (None, f"FAIL: Could not resolve LoRA file: {lora_name}")
 
+        path = Path(path)
         report = ["H3 INDEPENDENT TEMPORARY LORA LOAD TEST"]
         try:
             summary, keys = self._checkpoint_summary(path)
