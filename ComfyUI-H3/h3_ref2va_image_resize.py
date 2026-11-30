@@ -1,7 +1,5 @@
 """High-quality H3 reference-image resize node."""
 
-from io import BytesIO
-
 import numpy as np
 import torch
 from PIL import Image
