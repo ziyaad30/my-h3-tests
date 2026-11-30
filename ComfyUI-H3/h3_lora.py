@@ -355,7 +355,7 @@ class H3LoRALoader:
     def load_lora(self, lora_name, strength):
         import folder_paths
         from safetensors import safe_open
-        from .h3_mystic_lora import H3MysticLoRA
+        from .h3_mystic_lora import H3MysticLoRA, H3Ref2VAMysticLoRA
 
         if lora_name.startswith("<put "):
             raise RuntimeError(
@@ -379,8 +379,13 @@ class H3LoRALoader:
             key.startswith("diffusion_model.blocks.0.attn.qkv_proj.")
             for key in keys
         )
+        is_ref2va_mystic = (
+            any(key.startswith("diffusion_model.blocks.10.mlp.fc1.") for key in keys)
+            and any(key.startswith("diffusion_model.audio_patch_proj.") for key in keys)
+            and any(key.startswith("diffusion_model.final_layer.audio_out.") for key in keys)
+        )
 
-        if is_turbo == is_mystic:
+        if sum((is_turbo, is_mystic, is_ref2va_mystic)) != 1:
             raise ValueError(
                 "Unrecognized or ambiguous H3 LoRA format. "
                 "Expected a supported H3 Turbo or Mystic safetensors checkpoint."
@@ -392,9 +397,13 @@ class H3LoRALoader:
                 strength=float(strength),
                 allow_compatible_filename=True,
             )
+        elif is_ref2va_mystic:
+            adapter = H3Ref2VAMysticLoRA(
+                path,
+                strength=float(strength),
+            )
         else:
-            # Mystic's validated working defaults are internal implementation
-            # details. The workflow exposes only the normal LoRA strength.
+            # Full FL2VA Mystic validation and defaults remain unchanged.
             adapter = H3MysticLoRA(
                 path,
                 strength=float(strength),
