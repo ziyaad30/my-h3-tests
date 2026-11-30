@@ -1,8 +1,8 @@
 """Prototype ComfyUI MODEL-chained H3 LoRA loader.
 
 Each node clones the incoming H3 ModelPatcher and attaches one validated
-Turbo or Mystic adapter to that clone. The previous model and its chain are
-left untouched.
+Turbo adapter to that clone for Ref2V testing. The previous model and its
+chain are left untouched.
 """
 
 from .h3_lora import H3LoRALoader, H3TurboLoRA
@@ -35,8 +35,7 @@ class H3LoRALoader_prototype:
                 "H3 Model Loader_prototype or another H3 LoRA Loader_prototype."
             )
 
-        # Reuse the existing unified loader's checkpoint detection and strict
-        # Turbo/Mystic validation without changing either adapter implementation.
+        # Reuse the unified loader's checkpoint detection and Turbo validation.
         adapter = H3LoRALoader().load_lora(lora_name, strength)[0]
         if not isinstance(adapter, H3TurboLoRA):
             raise TypeError(
