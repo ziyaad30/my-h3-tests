@@ -1,6 +1,7 @@
 """Qwen3-VL image-path smoke test for the MiniMax H3 Ref2VA work."""
 
 import base64
+import ctypes
 from io import BytesIO
 import logging
 import os
@@ -10,9 +11,68 @@ import torch
 from PIL import Image
 
 import folder_paths
+import llama_cpp.llama_cpp as llama_binding
 
 
 log = logging.getLogger("MiniMax H3")
+
+
+def _inspect_multimodal_layer_output(llm):
+    """Probe the same custom native output API used by the H3 text encoder.
+
+    This only reports what the installed binding exposes for the live
+    multimodal chat context. It does not assume the returned width/layer is
+    the official H3-Encoder's 50th-layer representation.
+    """
+    native_fn = getattr(llama_binding, "llama_get_layer_output", None)
+    if native_fn is None:
+        return (
+            "Custom llama_get_layer_output API: NOT AVAILABLE",
+            "Multimodal hidden-state extraction: NOT TESTED",
+        )
+
+    try:
+        ctx = llm._ctx.ctx
+        token_count = ctypes.c_int32(0)
+        embedding_width = ctypes.c_int32(0)
+        pointer = native_fn(
+            ctx,
+            ctypes.byref(token_count),
+            ctypes.byref(embedding_width),
+        )
+        if not pointer:
+            return (
+                "Custom llama_get_layer_output API: PRESENT",
+                "Multimodal layer output: NULL",
+            )
+        if token_count.value <= 0 or embedding_width.value <= 0:
+            return (
+                "Custom llama_get_layer_output API: PRESENT",
+                "Multimodal layer output: INVALID DIMENSIONS "
+                f"({token_count.value}x{embedding_width.value})",
+            )
+
+        total = token_count.value * embedding_width.value
+        raw = ctypes.cast(
+            pointer,
+            ctypes.POINTER(ctypes.c_float * total),
+        ).contents
+        values = np.ctypeslib.as_array(raw)
+        finite = bool(np.isfinite(values).all())
+        return (
+            "Custom llama_get_layer_output API: PRESENT",
+            f"Multimodal layer output: {token_count.value} tokens x "
+            f"{embedding_width.value} features",
+            f"Multimodal layer output finite: {'PASS' if finite else 'FAIL'}",
+        )
+    except Exception as exc:
+        detail = " ".join(str(exc).split())
+        if len(detail) > 240:
+            detail = detail[:237] + "..."
+        return (
+            "Custom llama_get_layer_output API: PRESENT",
+            f"Multimodal layer output probe: ERROR ({type(exc).__name__}: {detail})",
+        )
 
 # Keep these selectors separate from the existing FL2VA text encoder.
 folder_paths.folder_names_and_paths["h3_ref2va_qwen_gguf"] = (
@@ -34,10 +94,10 @@ def _files(category, marker):
 
 
 class H3Ref2VAQwenVisionTest:
-    """Verify that the installed Qwen3-VL GGUF + mmproj can ingest an IMAGE.
+    """Test Qwen3-VL image input and probe custom llama.cpp layer output.
 
-    This is a multimodal smoke test only. It does not extract the H3-required
-    50th-layer hidden states and does not claim H3-Encoder compatibility.
+    The native output probe is diagnostic only. It does not establish that
+    the returned representation is H3's official 50th-layer encoder output.
     """
 
     @classmethod
@@ -161,6 +221,9 @@ class H3Ref2VAQwenVisionTest:
                 max_tokens=96,
                 temperature=0.0,
             )
+            # Probe the live llama.cpp context before closing it. The H3
+            # text-conditioning node uses this same custom native function.
+            layer_output_report = _inspect_multimodal_layer_output(llm)
         finally:
             llm.close()
 
@@ -176,6 +239,7 @@ class H3Ref2VAQwenVisionTest:
                 f"Vision projector: {os.path.basename(mmproj_path)}",
                 f"Chat handler: {handler_name}",
                 "Multimodal image request: PASS",
+                *layer_output_report,
                 "Language-model GPU layers: 0 (mmproj backend uses its configured default)",
                 "Scope: Qwen3-VL-4B vision smoke test only.",
                 "Handler compatibility: confirmed only if this image request returns successfully.",
