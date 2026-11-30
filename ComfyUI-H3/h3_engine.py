@@ -1,4 +1,4 @@
-"""ComfyUI-facing MiniMax H3 joint FL2VA inference core."""
+"""ComfyUI-facing MiniMax H3 joint audio/video inference core."""
 from __future__ import annotations
 import ctypes
 import gc
@@ -542,7 +542,7 @@ def validate_checkpoint(gguf: GGUF) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Joint FL2VA engine
+# Joint H3 engine
 # ---------------------------------------------------------------------------
 
 class H3InferenceEngine:
@@ -594,6 +594,9 @@ class H3InferenceEngine:
         for block in self.transformer_blocks:
             block.lora = None
         self.row_tile = CUDA_ROW_TILE
+
+        if refs and text_token_tags is None:
+            raise ValueError("Ref2VA image references require per-token VIDEO/TEXT modality tags.")
 
         self.layout = build_packed_layout(
             text_length=text_states.shape[0],
@@ -730,8 +733,8 @@ class H3InferenceEngine:
         self.latent_w = latent_w
         self.audio_t = audio_t
 
-        log.debug("Packed FL2VA layout: %s", self.layout["segments"])
-        log.debug("Packed FL2VA total sequence rows: %d", self.layout["seq_len"])
+        log.debug("Packed H3 layout: %s", self.layout["segments"])
+        log.debug("Packed H3 total sequence rows: %d", self.layout["seq_len"])
 
     def _stats(self, name: str, tensor: torch.Tensor) -> None:
         if self.print_tensor_stats and log.isEnabledFor(logging.DEBUG):
@@ -1173,7 +1176,7 @@ def sample(
     audio_latent = torch.randn((1, 32, 2, audio_t), generator=generator, dtype=torch.float32, device="cpu")
 
     log.info(
-        "Starting joint H3 FL2VA denoising | sampler=%s | video_latent=%s | "
+        "Starting joint H3 audio/video denoising | sampler=%s | video_latent=%s | "
         "audio_latent=%s | evaluations=%d | transformer_blocks=%d | "
         "total_block_executions=%d | video_shift=%g | audio_shift=%g | seed=%d",
         sampler, tuple(video_latent.shape), tuple(audio_latent.shape), steps,
