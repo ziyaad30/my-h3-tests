@@ -462,11 +462,37 @@ class H3Ref2VAQwenVisionTest:
                         f"at index {chunk_index}."
                     )
         finally:
-            if chunks is not None:
-                mtmd_cpp.mtmd_input_chunks_free(chunks)
-            if bitmap is not None:
-                mtmd_cpp.mtmd_bitmap_free(bitmap)
-            llm.close()
+            # Release dependent MTMD objects before the llama model/context.
+            # The handler registers mtmd_free() on its ExitStack during
+            # _init_mtmd_context(); closing only Llama leaves that native
+            # MTMD context alive and holding a reference to the freed model.
+            cleanup = (
+                (
+                    "MTMD input chunks",
+                    lambda: mtmd_cpp.mtmd_input_chunks_free(chunks)
+                    if chunks is not None else None,
+                ),
+                (
+                    "MTMD image bitmap",
+                    lambda: mtmd_cpp.mtmd_bitmap_free(bitmap)
+                    if bitmap is not None else None,
+                ),
+                (
+                    "MTMD context",
+                    handler._exit_stack.close,
+                ),
+                (
+                    "Qwen3-VL llama model/context",
+                    llm.close,
+                ),
+            )
+            for resource_name, release in cleanup:
+                try:
+                    release()
+                except Exception:
+                    # One failed native destructor must not prevent attempts
+                    # to release the remaining model resources.
+                    log.exception("Failed to release %s.", resource_name)
 
         if not chunk_states or "image" not in chunk_kinds:
             raise RuntimeError("No image hidden-state chunk was captured for Ref2VA.")
