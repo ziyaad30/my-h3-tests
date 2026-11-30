@@ -327,7 +327,7 @@ NODE_CLASS_MAPPINGS = {
 
 NODE_DISPLAY_NAME_MAPPINGS = {
     "WanExtenderLatentContinuation": "WAN EXTENDER · TI2V-5B Latent Continuation",
-    "WanExtenderEmptyWan22Latent": "WAN EXTENDER · Empty Wan 2.2 Latent (VAE Space)",
+    "WanExtenderEmptyWan22Latent": "WAN EXTENDER · Normalize Empty Wan22 Latent",
     "WanExtenderTrimLatent": "WAN EXTENDER · Trim Continuation Latent",
     "WanExtenderStitchFrames": "WAN EXTENDER · Stitch Frames",
 }
