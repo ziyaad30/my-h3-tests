@@ -256,7 +256,9 @@ class H3Ref2VAQwenVisionTest:
             model_path=model_path,
             chat_handler=handler,
             n_ctx=4096,
-            n_batch=512,
+            # Keep the full 720-token image chunk within one native decode.
+            # The previous 512 setting produced a 208-token final-batch snapshot.
+            n_batch=768,
             n_gpu_layers=0,
             verbose=False,
         )
@@ -369,6 +371,7 @@ class H3Ref2VAQwenVisionTest:
                 "Multimodal image request: PASS",
                 *capture_lines,
                 *image_chunk_lines,
+                "llama.cpp n_batch: 768 (raised above the observed 720-token image chunk)",
                 "Language-model GPU layers: 0 (mmproj backend uses its configured default)",
                 "Scope: Qwen3-VL-4B vision smoke test only.",
                 "Handler compatibility: confirmed only if this image request returns successfully.",
