@@ -12,7 +12,7 @@ from .h3_sampler_prototype import H3Sampler_prototype
 from .h3_sampler_res_multistep_latent import H3SamplerResMultistepLatent
 from .h3_size import H3Size
 from .h3_text_encoder import H3Conditioning
-from .h3_ref2va_vision_encoder import H3Ref2VAQwenVisionTest, H3Ref2VAQwenVisionConditioning
+from .h3_ref2va_vision_encoder import H3Ref2VAQwenVisionTest
 from .h3_performance_profiler import H3PerformanceProfiler
 from .h3_video_vae_beta import H3VideoVAEDecodeTiled
 from .h3_video_vae_encode_native import H3VideoVAEEncodeNative
@@ -27,7 +27,6 @@ NODE_CLASS_MAPPINGS = {
     "H3Ref2VAImageReferenceEncode": H3Ref2VAImageReferenceEncode,
     "H3Ref2VAImageReferencePackingTest": H3Ref2VAImageReferencePackingTest,
     "H3Ref2VAQwenVisionTest": H3Ref2VAQwenVisionTest,
-    "H3Ref2VAQwenVisionConditioning": H3Ref2VAQwenVisionConditioning,
     "H3ModelLoader_prototype": H3ModelLoader_prototype,
     "H3LoRALoader_prototype": H3LoRALoader_prototype,
     "H3Sampler_prototype": H3Sampler_prototype,
@@ -51,7 +50,6 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     "H3Ref2VAImageReferenceEncode": "H3 Ref2VA Image Reference Encode (Pre-sized Image)",
     "H3Ref2VAImageReferencePackingTest": "H3 Ref2VA Image Reference Packed-Sequence Test",
     "H3Ref2VAQwenVisionTest": "H3 Ref2VA Qwen3-VL Vision Test (llama.cpp)",
-    "H3Ref2VAQwenVisionConditioning": "H3 Ref2VA Qwen3-VL Vision Conditioning Encode (Native CLIP)",
     "H3ModelLoader_prototype": "H3 Model Loader_prototype",
     "H3LoRALoader_prototype": "H3 LoRA Loader_prototype",
     "H3Sampler_prototype": "H3 Sampler_prototype",
