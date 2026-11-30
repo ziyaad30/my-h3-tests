@@ -58,7 +58,7 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     "H3PerformanceProfiler": "H3 Performance Profiler (Single Block)",
     "H3Ref2VAModelLoader": "H3 Ref2VA Model Loader (Inspect)",
     "H3Ref2VAImageReferenceTest": "H3 Ref2VA Image Reference Test (VAE)",
-    "H3Ref2VAImageResize": "H3 Ref2VA Image Resize (High Quality)",
+    "H3Ref2VAImageResize": "H3 Image Resize (High Quality)",
     "H3Ref2VAQwenVisionTest": "Ref2VA Qwen3-VL Vision Test",
     "H3Ref2VAConditioning": "H3 Ref2VA Conditioning",
 }
