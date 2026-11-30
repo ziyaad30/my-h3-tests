@@ -1,9 +1,4 @@
-"""Ref2VA GGUF inspection loader for the MiniMax H3 ComfyUI package.
-
-This first-stage node memory-maps a Ref2VA checkpoint, reports its actual
-GGUF tensor inventory, and checks common H3 tensor geometry against the
-existing block operators. It does not instantiate blocks or run inference.
-"""
+"""Compact Ref2VA GGUF inspection loader for the MiniMax H3 ComfyUI package."""
 
 from collections import Counter
 import logging
@@ -162,7 +157,23 @@ def _validate_shared_transformer_schema(gguf):
     return len(expected_shapes)
 
 
+def _format_index_summary(indices):
+    if not indices:
+        return "none"
+    ranges = []
+    first = previous = indices[0]
+    for value in indices[1:]:
+        if value == previous + 1:
+            previous = value
+            continue
+        ranges.append(str(first) if first == previous else f"{first}-{previous}")
+        first = previous = value
+    ranges.append(str(first) if first == previous else f"{first}-{previous}")
+    return ", ".join(ranges)
+
+
 def _build_inventory_report(handle):
+    """Return a compact report suitable for ComfyUI's STRING output pin."""
     gguf = handle.gguf
     tensors = gguf.tensors
     type_counts = Counter(
@@ -173,85 +184,41 @@ def _build_inventory_report(handle):
     refiner_indices = _collect_indices(_REFINER_PATTERN, tensors)
 
     lines = [
-        "MINIMAX H3 REF2VA CHECKPOINT INSPECTION",
-        "=" * 52,
+        "H3 REF2VA CHECKPOINT REPORT",
         f"File: {os.path.basename(handle.path)}",
-        f"Path: {handle.path}",
-        f"File size: {handle.file_size / (1024 ** 3):.3f} GiB",
-        f"GGUF version: {gguf.version}",
-        f"Tensor count: {len(tensors):,}",
-        "",
-        "QUANTIZATION / STORAGE TYPES",
-        "-" * 52,
+        f"Size: {handle.file_size / (1024 ** 3):.2f} GiB | GGUF v{gguf.version}",
+        f"Tensors: {len(tensors)}",
+        "Storage: " + ", ".join(
+            f"{name}={count}" for name, count in sorted(type_counts.items())
+        ),
+        f"Transformer blocks found: {len(block_indices)} "
+        f"({_format_index_summary(block_indices)})",
+        f"Token-refiner blocks found: {len(refiner_indices)} "
+        f"({_format_index_summary(refiner_indices)})",
     ]
 
-    for type_name, count in sorted(type_counts.items()):
-        lines.append(f"{type_name}: {count:,}")
-
-    lines.extend([
-        "",
-        "DISCOVERED BLOCK INDEXES (NAME-BASED; NOT VALIDATION)",
-        "-" * 52,
-        f"Transformer block indexes: {block_indices}",
-        f"Transformer block index count: {len(block_indices)}",
-        f"Token-refiner block indexes: {refiner_indices}",
-        f"Token-refiner block index count: {len(refiner_indices)}",
-        "",
-        "COMPLETE TENSOR INVENTORY",
-        "-" * 52,
-    ])
-
-    for name, tensor in sorted(tensors.items()):
-        type_name = GGML_TYPE_NAMES.get(
-            tensor.ggml_type, f"GGML_TYPE_{tensor.ggml_type}"
-        )
-        lines.append(
-            f"{name} | dims={tensor.dims} | type={type_name} "
-            f"({tensor.ggml_type}) | elements={tensor.elements:,}"
-        )
-
     try:
-        validated_count = _validate_shared_transformer_schema(gguf)
-        schema_lines = [
-            "",
-            "COMMON H3 TRANSFORMER SCHEMA VALIDATION",
-            "-" * 52,
-            f"Status: PASS ({validated_count} required tensors checked)",
-            "50 transformer blocks and 2 token-refiner blocks match the",
-            "tensor geometry expected by the existing H3 block operators.",
-            "AdaLN and GGML storage types are supported by current readers.",
-        ]
+        count = _validate_shared_transformer_schema(gguf)
+        lines.extend([
+            f"Common H3 tensor schema: PASS ({count} required tensors)",
+            "Block tensor shapes and required storage types match.",
+        ])
     except Exception as exc:
-        schema_lines = [
-            "",
-            "COMMON H3 TRANSFORMER SCHEMA VALIDATION",
-            "-" * 52,
-            f"Status: FAIL ({type(exc).__name__}: {exc})",
-        ]
-
-    lines.extend(schema_lines)
-    lines.extend([
-        "",
-        "REF2VA INFERENCE COMPATIBILITY",
-        "-" * 52,
-        "Not established by tensor-shape validation.",
-        "Reference image/video/audio encoding, token packing, positional",
-        "metadata, and Ref2VA sampling semantics still require verification.",
-    ])
+        detail = " ".join(str(exc).split())
+        if len(detail) > 420:
+            detail = detail[:417] + "..."
+        lines.append(f"Common H3 tensor schema: FAIL ({detail})")
 
     lines.extend([
-        "",
-        "INSPECTION STATUS",
-        "-" * 52,
-        "GGUF parsing and tensor inventory completed.",
-        "No transformer blocks were instantiated and no weights were decoded.",
-        "This output is a schema report, not an inference-ready MODEL object.",
+        "Ref2VA inference compatibility: NOT YET VERIFIED",
+        "Reference encoding, conditioning, token packing and sampling remain.",
+        "Inspection only: no blocks instantiated and no weights decoded.",
     ])
-    return "\n".join(lines)
+    return "\\n".join(lines)
 
 
 class H3Ref2VAModelLoader:
-    """Map a Ref2VA GGUF and expose its tensor inventory as a report pin."""
+    """Map a Ref2VA GGUF and expose a concise schema report pin."""
 
     @classmethod
     def INPUT_TYPES(cls):
