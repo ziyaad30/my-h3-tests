@@ -92,10 +92,70 @@ class WanExtenderLatentContinuation:
         return ({"samples": latent, "noise_mask": noise_mask}, overlap_frames)
 
 
+class WanExtenderStitchFrames:
+    """Remove the continuation overlap and append the new frames to the previous segment."""
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {
+            "required": {
+                "previous_images": ("IMAGE",),
+                "next_images": ("IMAGE",),
+                "overlap_frames": ("INT", {
+                    "default": 5,
+                    "min": 0,
+                    "max": 120,
+                    "step": 1,
+                    "tooltip": "Number of leading frames to discard from the next segment.",
+                }),
+            }
+        }
+
+    RETURN_TYPES = ("IMAGE",)
+    RETURN_NAMES = ("images",)
+    FUNCTION = "stitch"
+    CATEGORY = "WAN_EXTENDER/video"
+
+    def stitch(self, previous_images, next_images, overlap_frames):
+        if not isinstance(previous_images, torch.Tensor) or previous_images.ndim != 4:
+            raise ValueError("previous_images must be an IMAGE batch shaped [F, H, W, C].")
+        if not isinstance(next_images, torch.Tensor) or next_images.ndim != 4:
+            raise ValueError("next_images must be an IMAGE batch shaped [F, H, W, C].")
+        if previous_images.shape[1:] != next_images.shape[1:]:
+            raise ValueError(
+                "Previous and next IMAGE batches must have matching height, width, and channels."
+            )
+        if previous_images.device != next_images.device:
+            raise ValueError("Previous and next IMAGE batches must be on the same device.")
+        if previous_images.dtype != next_images.dtype:
+            raise ValueError("Previous and next IMAGE batches must have the same dtype.")
+        if overlap_frames < 0:
+            raise ValueError("overlap_frames cannot be negative.")
+        if overlap_frames >= next_images.shape[0]:
+            raise ValueError(
+                f"overlap_frames ({overlap_frames}) must be smaller than the next segment "
+                f"({next_images.shape[0]} frames)."
+            )
+
+        new_frames = next_images[overlap_frames:]
+        stitched = torch.cat((previous_images, new_frames), dim=0)
+        log.info(
+            "Stitched Wan segments: previous=%d frames, discarded=%d overlap frames, "
+            "appended=%d frames, total=%d frames",
+            previous_images.shape[0],
+            overlap_frames,
+            new_frames.shape[0],
+            stitched.shape[0],
+        )
+        return (stitched,)
+
+
 NODE_CLASS_MAPPINGS = {
     "WanExtenderLatentContinuation": WanExtenderLatentContinuation,
+    "WanExtenderStitchFrames": WanExtenderStitchFrames,
 }
 
 NODE_DISPLAY_NAME_MAPPINGS = {
     "WanExtenderLatentContinuation": "WAN EXTENDER · TI2V-5B Latent Continuation",
+    "WanExtenderStitchFrames": "WAN EXTENDER · Stitch Frames",
 }
