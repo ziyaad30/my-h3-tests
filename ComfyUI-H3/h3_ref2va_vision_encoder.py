@@ -567,7 +567,7 @@ class H3Ref2VAQwenVisionConditioning:
             f"Image-tagged rows (including boundary tokens): {image_tag_rows}",
             f"Image payload rows before boundary tags: {image_rows}",
             "",
-            "EVALUATED CHUNKS (kind, rows, start, end):",
+            "EVALUATED CHUNKS (kind, hidden rows, position advance, assembled rows):",
         ]
         lines.extend(
             f"{kind}: {rows} hidden rows; position advance={positions}; assembled rows [{start}:{end}]"
