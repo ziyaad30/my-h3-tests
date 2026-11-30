@@ -99,13 +99,6 @@ class H3Ref2VSampler:
         if not 1 <= int(trim_interval_blocks) <= NUM_BLOCKS:
             raise ValueError(f"RAM trim interval must be between 1 and {NUM_BLOCKS} blocks.")
 
-        if lora is None and steps < 20:
-            log.warning(
-                "No LoRA is connected and RES Multistep is experimental. For the base "
-                "H3 checkpoint, use the standard H3 Sampler (Euler) with the reference "
-                "50-step default; low-step RES output is not a validated base-model path."
-            )
-
         from comfy.utils import ProgressBar
         progress = ProgressBar(steps * NUM_BLOCKS)
 
@@ -150,7 +143,7 @@ class H3Ref2VSampler:
         ).item()):
             raise ValueError("Ref2V modality tags must contain only VIDEO=0 or TEXT=1.")
 
-        refs = list(refs)
+        normalized_refs = []
         for index, reference in enumerate(refs):
             if not isinstance(reference, dict) or reference.get("kind") != "image":
                 raise TypeError(
@@ -172,9 +165,13 @@ class H3Ref2VSampler:
                 )
             if not bool(torch.isfinite(latent).all().item()):
                 raise ValueError(f"Ref2V reference {index + 1} contains NaN or Inf.")
-            reference["latent"] = latent.detach().to(
-                device="cpu", dtype=torch.float32
-            ).contiguous()
+            normalized_refs.append({
+                **reference,
+                "latent": latent.detach().to(
+                    device="cpu", dtype=torch.float32
+                ).contiguous(),
+            })
+        refs = normalized_refs
 
         latent_t = 2 if frames <= 5 else ((frames - 5) // 17) * 5 + 2
         latent_h = height // 16
