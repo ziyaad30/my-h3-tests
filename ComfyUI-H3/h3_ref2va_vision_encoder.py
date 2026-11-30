@@ -294,7 +294,7 @@ class H3Ref2VAQwenVisionConditioning:
             "The llama.cpp chat-description test node is not a substitute.",
             "This node encodes conditioning and reference payloads; it does not run the H3 sampler.",
         ])
-        report = "\\n".join(lines)
+        report = "\n".join(lines)
         log.info(
             "Native H3 Ref2VA Qwen3-VL conditioning encoded | images=%d | "
             "conditioning=%s | reference_latents=%d",
