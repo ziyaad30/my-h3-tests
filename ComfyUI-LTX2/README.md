@@ -223,3 +223,10 @@ The deterministic test timesteps are scaled by the official LTX-2 default multip
 Adds **LTX-2 Real Video Self-Attention AdaLN Check (Test 029)**. It uses the actual checkpoint timestep MLP, final AdaLN projection, and block 10 scale-shift table to generate modulation values, then validates self-attention shift/scale application (groups 0 and 1), full-width unweighted RMSNorm, and the group-2 gated residual against an independent NumPy reference.
 
 The attention output is deterministic synthetic data in this isolated check. Actual Q/K/V projections, Q/K RMSNorm, video RoPE, attention, and output projection are validated separately by Test 024. This test bridges those checks but does not yet execute the combined self-attention residual stage or a complete transformer block. Run it from **LTX-2/Diagnostics**. CUDA is required; there is no CPU fallback.
+
+
+### Test 030 — Integrated Video Self-Attention Residual Sublayer
+
+Adds **LTX-2 Integrated Video Self-Attention Residual Check (Test 030)**. This combines the actual checkpoint timestep MLP and AdaLN projection, the selected block's six-group scale-shift table, the self-attention shift/scale input modulation, actual Q/K/V and output projections with biases, Q/K RMSNorm, split 3-axis video RoPE, bidirectional attention, and the learned group-2 gated residual.
+
+Unlike Test 029, the attention output is no longer synthetic: it is produced by the selected checkpoint's actual self-attention projections and attention operation. One deterministic synthetic timestep is shared across all tokens, matching per-sample timestep conditioning. The independent CPU reference uses NumPy and gguf-py Q3_K/Q5_K decoding. It checks 1 and 4 tokens. Inputs and RoPE positions remain synthetic; this validates the integrated self-attention residual sublayer, not the complete transformer block. Run Q3_K and Q5_K separately. CUDA and gguf-py are required; there is no CPU fallback.
