@@ -572,11 +572,15 @@ def _ltx2_video_rope_numpy(input_tensor, positions):
     positions64 = np.asarray(positions, dtype=np.float64)
     position_midpoints = positions64.mean(axis=-1)
     max_pos64 = np.asarray((20.0, 2048.0, 2048.0), dtype=np.float64)
+    # Match PyTorch CUDA's Python-scalar division semantics: CUDA computes
+    # a host reciprocal and multiplies, rather than performing true division.
+    # Test 041 reproduced this path bit-for-bit on the target PyTorch build.
+    reciprocal_max_pos64 = 1.0 / max_pos64
     fractional = np.stack(
         (
-            position_midpoints[:, 0, :] / max_pos64[0],
-            position_midpoints[:, 1, :] / max_pos64[1],
-            position_midpoints[:, 2, :] / max_pos64[2],
+            position_midpoints[:, 0, :] * reciprocal_max_pos64[0],
+            position_midpoints[:, 1, :] * reciprocal_max_pos64[1],
+            position_midpoints[:, 2, :] * reciprocal_max_pos64[2],
         ),
         axis=-1,
     )
@@ -941,4 +945,35 @@ class LTX2RealQKRoPECheck(LTX2GGUFInspect):
         reader = GGUFReader(_resolve_diffusion_gguf(checkpoint))
         report = _real_qk_rope_report(reader, sample_type)
         print(f"[LTX-2 TEST 023] {sample_type} real Q/K projection, RMSNorm, and RoPE passed")
+        return {"ui": {"text": [report]}, "result": (report,)}
+
+
+
+class LTX2RealQKRoPEReciprocalReferenceCheck(LTX2GGUFInspect):
+    """Test 042: rerun real checkpoint Q/K + RoPE with CUDA-matched reference arithmetic."""
+
+    RETURN_TYPES = ("STRING",)
+    FUNCTION = "check_real_qk_rope_reciprocal_reference"
+    CATEGORY = "LTX-2/Diagnostics"
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        base = super().INPUT_TYPES()
+        base["required"]["sample_type"] = (["Q3_K", "Q5_K"],)
+        return base
+
+    def check_real_qk_rope_reciprocal_reference(self, checkpoint, sample_type):
+        if checkpoint.startswith("<no .gguf"):
+            raise FileNotFoundError("No .gguf files were found in ComfyUI's diffusion-model folders.")
+        reader = GGUFReader(_resolve_diffusion_gguf(checkpoint))
+        report = _real_qk_rope_report(reader, sample_type)
+        report = report.replace(
+            "TEST 023 | real Q/K projections + checkpoint RMSNorm + LTX-2 video RoPE",
+            "TEST 042 | real Q/K + RMSNorm + RoPE with CUDA-matched reciprocal reference",
+        )
+        report = report.replace(
+            "independent NumPy reference",
+            "independent NumPy reference using Test 041 CUDA-matched reciprocal arithmetic",
+        )
+        print(f"[LTX-2 TEST 042] {sample_type} real Q/K + RoPE reference check completed")
         return {"ui": {"text": [report]}, "result": (report,)}
