@@ -3,7 +3,6 @@ from __future__ import annotations
 from .conditioning import build_av_conditioning
 from .connectors import encode_av_contexts
 from .gemma_encoder import encode_features,load_gemma
-from .quant_probe import LTX2KQuantProjectionProbe
 from .quant_probe import LTX2KQuantPairedProjectionProbe
 
 class LTX2GemmaGGUFLoader:
@@ -80,7 +79,6 @@ NODE_CLASS_MAPPINGS={
     "LTX2GemmaPromptFeatures":LTX2GemmaPromptFeatures,
     "LTX2AVTextConnectors":LTX2AVTextConnectors,
     "LTX2BuildConditioning":LTX2BuildConditioning,
-    "LTX2KQuantProjectionProbe":LTX2KQuantProjectionProbe,
     "LTX2KQuantPairedProjectionProbe":LTX2KQuantPairedProjectionProbe,
 }
 NODE_DISPLAY_NAME_MAPPINGS={
@@ -88,6 +86,5 @@ NODE_DISPLAY_NAME_MAPPINGS={
     "LTX2GemmaPromptFeatures":"LTX-2 Beta: Gemma Prompt Features",
     "LTX2AVTextConnectors":"LTX-2 Beta: AV Text Connectors",
     "LTX2BuildConditioning":"LTX-2 Beta: Build CONDITIONING",
-    "LTX2KQuantProjectionProbe":"LTX-2 Beta: Real GGUF K-Quant Projection Probe (B4.0)",
     "LTX2KQuantPairedProjectionProbe":"LTX-2 Beta: Paired Q3_K + Q5_K Projection Test (B4.1)",
 }
