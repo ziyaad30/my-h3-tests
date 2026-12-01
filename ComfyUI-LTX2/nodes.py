@@ -183,11 +183,75 @@ class LTX2StructureInspect(LTX2GGUFInspect):
         return {"ui": {"text": [report]}, "result": (report,)}
 
 
+def _inventory_report(reader):
+    """Report exact per-block tensor paths and shape frequencies without reading weights."""
+    block_re = re.compile(r"^(.*?transformer_blocks)\\.(\\d+)\\.(.+)$")
+    path_counts = Counter()
+    path_shapes = defaultdict(Counter)
+    module_counts = Counter()
+    shape_counts = Counter()
+    outside = []
+
+    for name, dims, kind, _offset in reader.tensors:
+        match = block_re.match(name)
+        if not match:
+            outside.append((name, dims, kind))
+            continue
+        suffix = match.group(3)
+        normalized = re.sub(r"(^|\\.)\\d+(?=\\.)", r"\\1#", suffix)
+        path_counts[normalized] += 1
+        path_shapes[normalized][(dims, kind)] += 1
+        module_counts[suffix.split(".", 1)[0]] += 1
+        shape_counts[(dims, kind)] += 1
+
+    lines = [
+        f"FILE: {os.path.basename(reader.path)}",
+        f"TEST 003 | {len(reader.tensors)} tensors | {sum(module_counts.values())} in transformer blocks",
+        f"BLOCKS: {len({int(m.group(1)) for name, *_ in reader.tensors if (m := re.search(r'transformer_blocks\\.(\\d+)', name))})}",
+        "BLOCK MODULES (exact first path component):",
+    ]
+    for module, count in module_counts.most_common():
+        lines.append(f"  {module}: {count}")
+
+    lines.append("NORMALIZED TENSOR PATHS (path count; shape/type variants):")
+    for path, count in path_counts.most_common(100):
+        variants = path_shapes[path]
+        shape_text = "; ".join(
+            f"{list(dims)} {reader_type_name(kind)} x{n}"
+            for (dims, kind), n in variants.most_common(4)
+        )
+        lines.append(f"  {path}: {count} | {shape_text}")
+
+    lines.append(f"NON-BLOCK TENSORS ({len(outside)}):")
+    for name, dims, kind in outside:
+        lines.append(f"  {name} {list(dims)} {reader_type_name(kind)}")
+    return "\\n".join(lines)
+
+
+class LTX2TensorInventory(LTX2GGUFInspect):
+    RETURN_NAMES = ("tensor_inventory",)
+    FUNCTION = "inspect_inventory"
+
+    def inspect_inventory(self, checkpoint):
+        if checkpoint.startswith("<no .gguf"):
+            raise FileNotFoundError(
+                "No .gguf files were found in ComfyUI's diffusion-model folders."
+            )
+        reader = GGUFReader(_resolve_diffusion_gguf(checkpoint))
+        report = _inventory_report(reader)
+        block_count = len({int(match.group(1)) for tensor in reader.tensors if (match := re.search(r"transformer_blocks\\.(\\d+)\\.", tensor[0]))})
+        print("[LTX-2 TEST 003] Exact tensor inventory passed")
+        print(f"[LTX-2 TEST 003] {len(reader.tensors)} tensors | {block_count} blocks | {sum(1 for t in reader.tensors if 'transformer_blocks.' not in t[0])} non-block tensors")
+        return {"ui": {"text": [report]}, "result": (report,)}
+
+
 NODE_CLASS_MAPPINGS = {
     "LTX2GGUFInspect": LTX2GGUFInspect,
     "LTX2StructureInspect": LTX2StructureInspect,
+    "LTX2TensorInventory": LTX2TensorInventory,
 }
 NODE_DISPLAY_NAME_MAPPINGS = {
     "LTX2GGUFInspect": "LTX-2 GGUF Inspect (Test 001)",
     "LTX2StructureInspect": "LTX-2 Structure Inspect (Test 002)",
+    "LTX2TensorInventory": "LTX-2 Tensor Inventory (Test 003)",
 }
