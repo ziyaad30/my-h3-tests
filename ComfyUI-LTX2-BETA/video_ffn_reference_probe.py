@@ -106,13 +106,28 @@ def run_b64(checkpoint, video_latent, audio_latent, video_context, audio_context
     cuda_project = np.asarray(capture["project_cuda"], dtype=np.float32)[:, sample_indices, :]
     cuda_gelu = np.asarray(capture["gelu_cuda"], dtype=np.float32)[:, sample_indices, :]
     cuda_output = np.asarray(capture["output_cuda"], dtype=np.float32)[:, sample_indices, :]
-    gate = np.asarray(capture["gate"], dtype=np.float32)[:, sample_indices, :]
+    gate_raw = np.asarray(capture["gate"], dtype=np.float32)
+    if gate_raw.ndim != 3 or gate_raw.shape[0] != residual.shape[0] or gate_raw.shape[2] != VIDEO_DIM:
+        raise ValueError(f"Unexpected video FFN gate shape: {gate_raw.shape}")
+    if gate_raw.shape[1] == 1:
+        # The timestep-derived FFN gate is shared across tokens and broadcast by
+        # the production block; expand it only for the sampled-token comparison.
+        selected_gate = np.broadcast_to(
+            gate_raw, (gate_raw.shape[0], len(sample_indices), VIDEO_DIM)
+        )
+    elif gate_raw.shape[1] == token_count:
+        selected_gate = gate_raw[:, sample_indices, :]
+    else:
+        raise ValueError(
+            f"Video FFN gate token dimension must be 1 or {token_count}, got {gate_raw.shape[1]}"
+        )
     reference_gate = (
         reference_table[5].reshape(1, 1, VIDEO_DIM)
         + reference_modulation[:, :, 5, :]
     )
-    reference_gate = reference_gate[:, :1, :].repeat(len(sample_indices), axis=1)
-    selected_gate = gate
+    reference_gate = np.broadcast_to(
+        reference_gate[:, :1, :], (residual.shape[0], len(sample_indices), VIDEO_DIM)
+    )
     reference_update = reference_output * selected_gate
     selected_residual = residual[:, sample_indices, :]
     reference_residual = selected_residual + reference_update
