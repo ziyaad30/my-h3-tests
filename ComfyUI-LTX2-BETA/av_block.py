@@ -252,20 +252,28 @@ class GGUFBlockWeights:
         if trace is not None:
             trace[name] = tensor.float().square().mean().sqrt().item()
 
-    def feed_forward(self, module, x, dim, hidden, trace=None):
+    def feed_forward(self, module, x, dim, hidden, trace=None, reference_capture=None):
         self._trace_rms(trace, f"{module}_input", x)
+        if reference_capture is not None:
+            reference_capture["input"] = x.detach().cpu().numpy().copy()
         projected = self.linear(f"{module}.net.0.proj.weight", x, dim, hidden)
         self._trace_rms(trace, f"{module}_project", projected)
+        if reference_capture is not None:
+            reference_capture["project_cuda"] = projected.detach().cpu().numpy().copy()
         activated = F.gelu(projected, approximate="tanh")
         self._trace_rms(trace, f"{module}_gelu", activated)
+        if reference_capture is not None:
+            reference_capture["gelu_cuda"] = activated.detach().cpu().numpy().copy()
         result = self.linear(f"{module}.net.2.weight", activated, hidden, dim)
         self._trace_rms(trace, f"{module}_output", result)
+        if reference_capture is not None:
+            reference_capture["output_cuda"] = result.detach().cpu().numpy().copy()
         del projected, activated
         return result
 
     def forward(self, video, audio, video_context, audio_context, attention_mask,
                 video_pe, audio_pe, video_cross_pe, audio_cross_pe, modulation=None,
-                stage_trace=None):
+                stage_trace=None, ffn_reference_capture=None):
         batch, video_tokens, _ = video.shape
         audio_tokens = audio.shape[1]
         v_table = self.table("scale_shift_table", 6, VIDEO_DIM)
@@ -403,11 +411,21 @@ class GGUFBlockWeights:
         a_ff_input = a_ff_input * (1 + a_scale) + a_shift
         self._trace_rms(stage_trace, "audio_ffn_residual_in", audio)
         self._trace_rms(stage_trace, "audio_ffn_norm_adaln", a_ff_input)
-        a_ff = self.feed_forward("audio_ff", a_ff_input, AUDIO_DIM, self.audio_ff_hidden, stage_trace)
+        if ffn_reference_capture is not None:
+            ffn_reference_capture["residual_in"] = audio.detach().cpu().numpy().copy()
+        a_ff = self.feed_forward(
+            "audio_ff", a_ff_input, AUDIO_DIM, self.audio_ff_hidden,
+            stage_trace, ffn_reference_capture,
+        )
         a_ff_gate = self.ada(a_table, a_ts, 5, 6)[0]
         self._trace_rms(stage_trace, "audio_ffn_gate", a_ff_gate)
         self._trace_rms(stage_trace, "audio_ffn_gated_update", a_ff * a_ff_gate)
+        if ffn_reference_capture is not None:
+            ffn_reference_capture["gate"] = a_ff_gate.detach().cpu().numpy().copy()
+            ffn_reference_capture["gated_update_cuda"] = (a_ff * a_ff_gate).detach().cpu().numpy().copy()
         audio = audio + a_ff * a_ff_gate
+        if ffn_reference_capture is not None:
+            ffn_reference_capture["residual_out_cuda"] = audio.detach().cpu().numpy().copy()
         self._trace_rms(stage_trace, "audio_ffn_residual_out", audio)
         if stage_trace is not None:
             stage_trace["audio_ffn"] = audio.float().square().mean().sqrt().item()

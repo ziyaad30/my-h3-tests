@@ -104,3 +104,13 @@ The B6 trace showed audio RMS rising sharply between blocks 3 and 4 and remainin
 ### B6.2 — FFN activation and gated-residual instrumentation
 
 The streamed AV block now records the audio FFN input, post-AdaLN input, first projection, tanh-GELU output, second projection, learned gate, gated update and residual output for blocks 4 and 5. It also records the corresponding video FFN stages for blocks 45–47, where the video stream's final RMS increase was observed. The diagnostic does not change model mathematics. The native ComfyUI progress bar remains active and advances per completed transformer block. Re-run B6 to determine whether the growth originates in the FFN projections, activation, gate or residual accumulation. No sampler or output head is claimed by this instrumentation update.
+
+
+## B6.1 — Audio FFN numerical reference
+
+- Node: **LTX-2 Beta: Audio FFN Numerical Reference (B6.1)**.
+- Executes real checkpoint blocks 0–4 using the streamed B5.1 path and captures block 4 audio FFN tensors.
+- Compares both checkpoint FFN linear layers against independent CPU GGUF dequantization (Q3_K/Q5_K), NumPy matrix multiplication and stored biases; checks tanh-approximate GELU, gated update and residual addition.
+- Reuses the captured checkpoint gate on both paths to isolate FFN math from AdaLN.
+- Native ComfyUI progress bar advances once per streamed block.
+- Implemented; user-side GPU numerical result is pending.

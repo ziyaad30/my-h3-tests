@@ -115,3 +115,8 @@ The B6 node now reports exact GGUF FFN tensor dimensions and audio RMS after eac
 ## B6.2 — FFN activation tracing
 
 The B6 forward report now includes detailed FFN activation RMS values for audio blocks 4 and 5, and video blocks 45–47. Each trace separates the residual input, normalized/AdaLN input, first projection, tanh-GELU activation, second projection, learned gate, gated update and residual output. This is instrumentation only; the transformer computation is unchanged. The ComfyUI progress bar advances once per completed block.
+
+
+### B6.1 — Audio FFN numerical reference
+
+A focused CPU-vs-CUDA comparison for block 4's audio FFN. The node streams blocks 0–4, captures the actual block-4 FFN tensors, independently dequantizes its Q3_K/Q5_K GGUF matrices on CPU, and compares projection, tanh GELU, output projection, gated update and residual addition. It uses the captured checkpoint gate on both paths to isolate FFN math. Native ComfyUI progress is shown per block. Implemented; awaits a user-side GPU run.

@@ -70,7 +70,8 @@ def _patchify(v, a, causal):
 
 def run_b51(checkpoint, video_latent, audio_latent, video_context, audio_context,
             attention_mask, block_start, block_count, blocks_per_chunk,
-            timestep, frame_rate, causal_temporal_positioning):
+            timestep, frame_rate, causal_temporal_positioning,
+            reference_block=None, reference_capture=None):
     if not torch.cuda.is_available():
         raise RuntimeError("B5.1 requires CUDA; CPU fallback is disabled")
     if not (0 <= block_start < 48 and 1 <= block_count <= 48 and block_start + block_count <= 48):
@@ -140,9 +141,11 @@ def run_b51(checkpoint, video_latent, audio_latent, video_context, audio_context
             idx = block_start + i
             bw = GGUFBlockWeights(reader, idx)
             stage_trace = {"trace_video_ffn": idx >= 45}
+            capture = reference_capture if reference_capture is not None and idx == reference_block else None
             vo, ao = bw.forward(
                 vo, ao, vctx, actx, mask, vpe, ape, vcross, across,
                 modulation=modulation, stage_trace=stage_trace,
+                ffn_reference_capture=capture,
             )
             audio_stage_rms.append((idx, stage_trace))
             for kind, count in bw.quant_counts.items():
