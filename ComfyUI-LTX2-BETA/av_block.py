@@ -248,7 +248,7 @@ class GGUFBlockWeights:
         # Video self-attention and text cross-attention.
         v_shift, v_scale = self.ada(v_table, v_ts, 0, 2)
         v_gate = self.ada(v_table, v_ts, 2, 3)[0]
-        v_input = self.rms_norm(video, "unused", ACTIVATION_NORM_EPS) if False else video
+        v_input = video * torch.rsqrt(video.square().mean(dim=-1, keepdim=True) + ACTIVATION_NORM_EPS)
         v_input = v_input * (1 + v_scale) + v_shift
         v_attn = self.attention(
             "attn1", v_input, v_input, VIDEO_DIM, VIDEO_DIM, HEADS, VIDEO_HEAD_DIM,
@@ -266,7 +266,8 @@ class GGUFBlockWeights:
         # Audio self-attention and text cross-attention.
         a_shift, a_scale = self.ada(a_table, a_ts, 0, 2)
         a_gate = self.ada(a_table, a_ts, 2, 3)[0]
-        a_input = audio * (1 + a_scale) + a_shift
+        a_input = audio * torch.rsqrt(audio.square().mean(dim=-1, keepdim=True) + ACTIVATION_NORM_EPS)
+        a_input = a_input * (1 + a_scale) + a_shift
         a_attn = self.attention(
             "audio_attn1", a_input, a_input, AUDIO_DIM, AUDIO_DIM,
             HEADS, AUDIO_HEAD_DIM, q_pe=audio_pe, k_pe=audio_pe,
