@@ -61,6 +61,7 @@ class GGUFBlockWeights:
         self.entries = {item[0]: item for item in reader.tensors}
         self.quant_counts = {}
         self.linear_count = 0
+        self.ffn_shapes = {}
         self._validate_block()
 
     def _name(self, suffix):
@@ -101,6 +102,7 @@ class GGUFBlockWeights:
         if len(d1) != 2 or int(d1[0]) != dim:
             raise ValueError(f"{first}: expected GGUF [input={dim}, hidden], got {list(d1)}")
         hidden = int(d1[1])
+        self.ffn_shapes[module] = (tuple(map(int, d1)), tuple(map(int, d2)))
         if len(d2) != 2 or tuple(map(int, d2)) != (hidden, dim):
             raise ValueError(f"{second}: expected GGUF [{hidden}, {dim}], got {list(d2)}")
         for name, kind in ((first, k1), (second, k2)):
@@ -253,7 +255,8 @@ class GGUFBlockWeights:
         return result
 
     def forward(self, video, audio, video_context, audio_context, attention_mask,
-                video_pe, audio_pe, video_cross_pe, audio_cross_pe, modulation=None):
+                video_pe, audio_pe, video_cross_pe, audio_cross_pe, modulation=None,
+                stage_trace=None):
         batch, video_tokens, _ = video.shape
         audio_tokens = audio.shape[1]
         v_table = self.table("scale_shift_table", 6, VIDEO_DIM)
@@ -319,12 +322,16 @@ class GGUFBlockWeights:
             HEADS, AUDIO_HEAD_DIM, q_pe=audio_pe, k_pe=audio_pe,
         )
         audio = audio + a_attn * a_gate
+        if stage_trace is not None:
+            stage_trace["audio_self"] = audio.float().square().mean().sqrt().item()
         a_text_input = audio * torch.rsqrt(audio.square().mean(dim=-1, keepdim=True) + ACTIVATION_NORM_EPS)
         a_text = self.attention(
             "audio_attn2", a_text_input, audio_context, AUDIO_DIM, AUDIO_DIM,
             HEADS, AUDIO_HEAD_DIM, mask=attention_mask,
         )
         audio = audio + a_text
+        if stage_trace is not None:
+            stage_trace["audio_text"] = audio.float().square().mean().sqrt().item()
         del a_shift, a_scale, a_gate, a_input, a_attn, a_text_input, a_text
 
         # Bidirectional AV exchange uses snapshots taken before either direction.
@@ -360,6 +367,8 @@ class GGUFBlockWeights:
             + a_cross_gate_ts
         ).squeeze(2)
         audio = audio + v2a * v2a_gate
+        if stage_trace is not None:
+            stage_trace["audio_v2a"] = audio.float().square().mean().sqrt().item()
         del video_pre_av, audio_pre_av, v_norm3, a_norm3, a2v_a_scaled, a2v_v_scaled
         del v2a_a_scaled, v2a_v_scaled, a2v, a2v_gate, v2a, v2a_gate
 
@@ -377,6 +386,8 @@ class GGUFBlockWeights:
         a_ff = self.feed_forward("audio_ff", a_ff_input, AUDIO_DIM, self.audio_ff_hidden)
         a_ff_gate = self.ada(a_table, a_ts, 5, 6)[0]
         audio = audio + a_ff * a_ff_gate
+        if stage_trace is not None:
+            stage_trace["audio_ffn"] = audio.float().square().mean().sqrt().item()
 
         del v_table, a_table, a2v_audio_table, a2v_video_table
         del v_ts, a_ts, v_cross_ss_ts, a_cross_ss_ts, v_cross_gate_ts, a_cross_gate_ts
