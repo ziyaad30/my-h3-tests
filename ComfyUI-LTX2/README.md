@@ -96,3 +96,10 @@ The diagnostics are split into focused Python modules so new tests do not keep e
 - `nodes.py`: imports the node classes and contains only the ComfyUI registration dictionaries.
 
 New diagnostic implementations should go into the relevant module. Keep `nodes.py` limited to imports and registrations.
+
+### Test 012 — K-Quant Full-Tensor Compare
+
+Compares every decoded value in one complete representative Q3_K or Q5_K attention projection tensor against the independently installed `gguf-py` decoder. The encoded tensor is read and decoded in bounded chunks; it does not load the full checkpoint or perform matrix multiplication.
+
+The report includes the number of quantization blocks and values compared, finite-value count, maximum absolute difference, and exact mismatch count. A pass requires exact equality for every decoded float value in the selected tensor.
+
