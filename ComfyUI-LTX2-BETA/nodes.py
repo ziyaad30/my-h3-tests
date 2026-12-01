@@ -3,7 +3,6 @@ from __future__ import annotations
 from .conditioning import build_av_conditioning
 from .connectors import encode_av_contexts
 from .gemma_encoder import encode_features,load_gemma
-from .gguf_manifest import LTX2GGUFManifest
 
 class LTX2GemmaGGUFLoader:
     @classmethod
@@ -79,12 +78,10 @@ NODE_CLASS_MAPPINGS={
     "LTX2GemmaPromptFeatures":LTX2GemmaPromptFeatures,
     "LTX2AVTextConnectors":LTX2AVTextConnectors,
     "LTX2BuildConditioning":LTX2BuildConditioning,
-    "LTX2GGUFManifest":LTX2GGUFManifest,
 }
 NODE_DISPLAY_NAME_MAPPINGS={
     "LTX2GemmaGGUFLoader":"LTX-2 Beta: Gemma GGUF Loader",
     "LTX2GemmaPromptFeatures":"LTX-2 Beta: Gemma Prompt Features",
     "LTX2AVTextConnectors":"LTX-2 Beta: AV Text Connectors",
     "LTX2BuildConditioning":"LTX-2 Beta: Build CONDITIONING",
-    "LTX2GGUFManifest":"LTX-2 Beta: Inspect LTX-2 GGUF Manifest",
 }
