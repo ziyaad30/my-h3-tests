@@ -42,3 +42,8 @@ See BETA_PLAN.md for the production milestones.
 ## B4.0 — Real GGUF K-quant projection probe
 
 The beta package now includes the production packed Q3_K/Q5_K linear backend and a focused integration node. It reads one selected real checkpoint projection, keeps its packed bytes as CUDA uint8 (never expands the full matrix on GPU), executes the validated Test 017 Triton batched kernel, and compares against an independent CPU reference decoded with `gguf.quants`. Start with block 10 `attn1.to_q.weight` (Q3_K). The node validates one projection only; it does not claim a complete transformer block or generation.
+
+
+## B4.1 — Paired Q3_K and Q5_K projection validation
+
+Run **LTX-2 Beta: Paired Q3_K + Q5_K Projection Test (B4.1)** against the distilled checkpoint. It validates the already-passed block-10 Q3_K attention Q projection and a real block-0 Q5_K attention Q projection, each with four deterministic token vectors and an independent CPU reference. Both must pass at rtol=1e-4 / atol=1e-4 before moving on to mixed-precision tensor loading and full block assembly. This remains two isolated linear projections, not a transformer block.
