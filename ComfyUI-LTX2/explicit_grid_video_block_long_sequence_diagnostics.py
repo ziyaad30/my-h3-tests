@@ -342,7 +342,7 @@ class LTX2ExplicitGridVideoBlockLongSequenceCheck(LTX2GGUFInspect):
                 "at least 256 are required for the 32/64/128/256-token sequence test."
             )
         reader=GGUFReader(_resolve_diffusion_gguf(checkpoint))
-        report=_real_video_block_path_report(reader,sample_type,positions)
+        report=_real_video_block_long_sequence_report(reader,sample_type,positions)
         header = (
             f"TEST 046 | explicit patch-grid positions + long-sequence integrated video block\n"
             f"GRID: frames={grid_frames}, height={grid_height}, width={grid_width}\n"
