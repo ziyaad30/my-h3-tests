@@ -482,8 +482,12 @@ def _ltx2_video_rope_torch(input_tensor, positions, accurate_trig=False, return_
 
     # LTX-2's use_middle_indices_grid=True: each [start, end] pair becomes
     # its midpoint before normalization to the temporal / height / width grid.
+    # Keep the position-to-angle calculation in FP64 on both CPU and CUDA.
+    # At the largest spatial frequencies, FP32 rounding in the multiply can
+    # shift an angle by ~1e-3 and produce visibly different RoPE coefficients.
+    # Cast only the final angles to FP32, matching the model's FP32 trig input.
     # Upstream position layout is [batch, position_axes, tokens, range_endpoints].
-    position_midpoints = positions.mean(dim=-1)
+    position_midpoints = positions.to(torch.float64).mean(dim=-1)
     fractional = torch.stack(
         (
             position_midpoints[:, 0, :] / max_pos[0],
@@ -493,8 +497,9 @@ def _ltx2_video_rope_torch(input_tensor, positions, accurate_trig=False, return_
         dim=-1,
     )
     freqs = (
-        indices * (fractional.unsqueeze(-1) * 2.0 - 1.0)
-    ).transpose(-1, -2).flatten(2)
+        indices.to(torch.float64)
+        * (fractional.unsqueeze(-1) * 2.0 - 1.0)
+    ).transpose(-1, -2).flatten(2).to(torch.float32)
 
     if accurate_trig:
         # Diagnostic path: CUDA float32 sin/cos may lose range-reduction
@@ -562,20 +567,24 @@ def _ltx2_video_rope_numpy(input_tensor, positions):
         np.power(theta, exponents) * (math.pi / 2.0)
     ).astype(np.float32, copy=False)
 
-    # Upstream position layout is [batch, position_axes, tokens, range_endpoints].
-    position_midpoints = positions.mean(axis=-1)
+    # Use the same FP64 position-to-angle calculation as the CUDA path;
+    # cast only the completed angles to FP32 before sin/cos.
+    positions64 = np.asarray(positions, dtype=np.float64)
+    position_midpoints = positions64.mean(axis=-1)
+    max_pos64 = np.asarray((20.0, 2048.0, 2048.0), dtype=np.float64)
     fractional = np.stack(
         (
-            position_midpoints[:, 0, :] / max_pos[0],
-            position_midpoints[:, 1, :] / max_pos[1],
-            position_midpoints[:, 2, :] / max_pos[2],
+            position_midpoints[:, 0, :] / max_pos64[0],
+            position_midpoints[:, 1, :] / max_pos64[1],
+            position_midpoints[:, 2, :] / max_pos64[2],
         ),
         axis=-1,
     )
     freqs = (
-        indices[None, None, None, :]
-        * (fractional[..., None] * np.float32(2.0) - np.float32(1.0))
+        indices.astype(np.float64)[None, None, None, :]
+        * (fractional[..., None] * 2.0 - 1.0)
     ).transpose(0, 1, 3, 2).reshape(1, input_tensor.shape[1], -1)
+    freqs = freqs.astype(np.float32, copy=False)
 
     cos_freq = np.cos(freqs).astype(np.float32, copy=False)
     sin_freq = np.sin(freqs).astype(np.float32, copy=False)
