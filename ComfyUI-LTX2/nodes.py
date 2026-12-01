@@ -55,7 +55,7 @@ def _structure_report(reader, max_samples=3):
             outside.append((name, dims, kind))
 
     block_ids = sorted(block_members)
-    modality_blocks = Counter()
+    marker_counts = Counter()
     categories = {
         "ATTENTION": ("attn", "attention", "to_q", "to_k", "to_v", "to_out", "q_proj", "k_proj", "v_proj"),
         "FEED-FORWARD": ("feed_forward", "feedforward", ".ff", "mlp", "fc1", "fc2", "gate_proj", "up_proj", "down_proj"),
@@ -69,16 +69,12 @@ def _structure_report(reader, max_samples=3):
     for block_id in block_ids:
         members = block_members[block_id]
         names = " ".join(item[0].lower() for item in members)
-        has_audio = "audio" in names
-        has_video = "video" in names
-        if has_audio and has_video:
-            modality_blocks["mixed"] += 1
-        elif has_audio:
-            modality_blocks["audio"] += 1
-        elif has_video:
-            modality_blocks["video"] += 1
-        else:
-            modality_blocks["shared/unspecified"] += 1
+        if "audio" in names:
+            marker_counts["audio"] += 1
+        if "video" in names:
+            marker_counts["video"] += 1
+        if "audio" not in names and "video" not in names:
+            marker_counts["neither"] += 1
 
         for name, dims, kind, suffix in members:
             low = suffix.lower()
@@ -95,12 +91,12 @@ def _structure_report(reader, max_samples=3):
         f"FILE: {os.path.basename(reader.path)}",
         f"TEST 002 | tensors: {len(tensors)} | transformer blocks: {len(block_ids)}",
         f"BLOCK INDEX RANGE: {block_ids[0]}..{block_ids[-1]}" if block_ids else "BLOCKS: none detected",
-        "BLOCK CLASSIFICATION: " + ", ".join(
-            f"{key}={modality_blocks[key]}" for key in ("audio", "video", "mixed", "shared/unspecified")
-            if modality_blocks[key]
+        "BLOCK NAME MARKERS (non-exclusive): " + ", ".join(
+            f"{key}={marker_counts[key]}" for key in ("audio", "video", "neither") if marker_counts[key]
         ),
-        "TENSOR BRANCH COUNTS: " + ", ".join(
-            f"{key}={branch_counts[key]}" for key in ("audio", "video", "shared")
+        "TENSOR NAME MARKERS (non-exclusive): " + ", ".join(
+            f"{key}={sum(1 for item in block_members.values() for tensor in item if key in tensor[0].lower())}"
+            for key in ("audio", "video")
         ),
     ]
 
