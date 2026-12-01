@@ -64,3 +64,10 @@ Run **LTX-2 Reference Operations Audit (Test 006)** from **LTX-2/Diagnostics** u
 ## Seventh milestone: Test 007
 
 Adds **LTX-2 Checkpoint Parameter Audit (Test 007)**. This inventories the actual checkpoint tensor directory by parameter family (normalization, biases, modulation, projections, conditioning/embeddings, and other block parameters). It reports exact paths, GGUF-order dimensions, quantization types, per-path block coverage, per-block family counts, and all non-block tensors. It does not load tensor payloads or run inference.
+
+
+## Eighth milestone: Test 008
+
+Adds **LTX-2 Tensor Payload Probe (Test 008)**. This is the first test that reads bytes from the GGUF tensor data section. It calculates the aligned data-section offset and encoded payload sizes for F32, BF16, Q3_K, and Q5_K, then reads at most 32 bytes from one representative tensor. F32/BF16 samples are decoded for display; Q3_K/Q5_K samples remain raw bytes. It does not allocate full weight tensors, dequantize K-quants, or run inference.
+
+Run each sample type separately from **LTX-2/Diagnostics**. The first recommended check is **F32 norm**, followed by **Q3_K attention projection** and **Q5_K attention projection**.
