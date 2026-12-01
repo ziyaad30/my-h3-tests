@@ -233,7 +233,7 @@ class LTX2DenseProjectionProbe:
                 "RESULT: CANNOT RUN | no eligible F32 or BF16 rank-2 .weight "
                 "tensor was found.",
             ]
-            raise RuntimeError("\\n".join(lines))
+            raise RuntimeError("\n".join(lines))
 
         results = [_run_projection(reader, item, kind) for item, kind in selected]
         lines = [
