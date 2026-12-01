@@ -38,6 +38,7 @@ from .video_block_sequence_diagnostics import LTX2IntegratedVideoBlockSequenceCh
 from .video_self_attention_sequence_isolation import LTX2VideoSelfAttentionSequenceIsolation
 from .video_rope_precision_diagnostics import LTX2VideoRoPEPrecisionCheck
 from .video_rope_coefficient_diagnostics import LTX2VideoRoPECoefficientCheck
+from .video_rope_angle_arithmetic_diagnostics import LTX2VideoRoPEAngleArithmeticCheck
 from .triton_kquant import (
     LTX2FusedKQuantTritonMatVec,
     LTX2FusedKQuantTritonBatchedLinear,
@@ -83,6 +84,7 @@ NODE_CLASS_MAPPINGS = {
     "LTX2VideoSelfAttentionSequenceIsolation": LTX2VideoSelfAttentionSequenceIsolation,
     "LTX2VideoRoPEPrecisionCheck": LTX2VideoRoPEPrecisionCheck,
     "LTX2VideoRoPECoefficientCheck": LTX2VideoRoPECoefficientCheck,
+    "LTX2VideoRoPEAngleArithmeticCheck": LTX2VideoRoPEAngleArithmeticCheck,
 }
 
 NODE_DISPLAY_NAME_MAPPINGS = {
@@ -122,4 +124,5 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     "LTX2VideoSelfAttentionSequenceIsolation": "LTX-2 Video Self-Attention Sequence Isolation (Test 034)",
     "LTX2VideoRoPEPrecisionCheck": "LTX-2 Video RoPE Precision Check (Test 035)",
     "LTX2VideoRoPECoefficientCheck": "LTX-2 Video RoPE Coefficient Check (Test 036)",
+    "LTX2VideoRoPEAngleArithmeticCheck": "LTX-2 Video RoPE Angle Arithmetic Check (Test 037)",
 }
