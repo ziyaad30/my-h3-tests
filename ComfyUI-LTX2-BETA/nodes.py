@@ -46,7 +46,7 @@ class LTX2GemmaPromptFeatures:
             }
         }
 
-    RETURN_TYPES = ("LTX2_TEXT_FEATURES", "MASK")
+    RETURN_TYPES = ("LTX2_TEXT_FEATURES", "LTX2_ATTENTION_MASK")
     RETURN_NAMES = ("projected_features", "attention_mask")
     FUNCTION = "encode"
     CATEGORY = "LTX-2 Beta/Text"
