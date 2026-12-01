@@ -139,12 +139,26 @@ class GGUFReader:
         }
 
     def read_tensor_sample(self, tensor_name, max_bytes=32):
-        """Read a bounded prefix of one tensor payload; never dequantizes weights."""
-        item = self.read_tensor_payload(tensor_name)
-        count = min(max(0, int(max_bytes)), item["payload_size"])
-        item["sample"] = item["data"][:count]
-        del item["data"]
-        return item
+        """Read only a bounded prefix of one tensor payload."""
+        matches = [item for item in self.tensors if item[0] == tensor_name]
+        if len(matches) != 1:
+            raise KeyError(f"Expected one tensor named {tensor_name!r}; found {len(matches)}")
+        name, dims, ggml_type, relative_offset = matches[0]
+        payload_size = self.tensor_nbytes(dims, ggml_type)
+        absolute_offset = self.data_offset + int(relative_offset)
+        if absolute_offset < self.data_offset or absolute_offset + payload_size > self.file_size:
+            raise ValueError(f"Tensor payload range is outside the GGUF file: {name}")
+        count = min(max(0, int(max_bytes)), payload_size)
+        with open(self.path, "rb") as f:
+            f.seek(absolute_offset)
+            sample = f.read(count)
+        if len(sample) != count:
+            raise IOError(f"Short sample read for tensor: {name}")
+        return {
+            "name": name, "dims": tuple(dims), "ggml_type": ggml_type,
+            "relative_offset": int(relative_offset), "absolute_offset": absolute_offset,
+            "payload_size": payload_size, "sample": sample,
+        }
 
     def report(self, max_tensors=12):
         counts = Counter(GGML_TYPES.get(t[2], f"TYPE_{t[2]}") for t in self.tensors)
