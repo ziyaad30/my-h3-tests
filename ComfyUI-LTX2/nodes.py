@@ -625,7 +625,7 @@ class LTX2ReferenceOpsAudit(LTX2GGUFInspect):
 
 def _checkpoint_parameter_audit_report(reader):
     """Inventory parameter families and their per-block coverage from GGUF directory metadata."""
-    block_re = re.compile(r"^.*?transformer_blocks\\.(\\d+)\\.(.+)$")
+    block_re = re.compile(r"^.*?transformer_blocks\.(\d+)\.(.+)$")
     blocks = defaultdict(list)
     outside = []
     for name, dims, kind, _offset in reader.tensors:
@@ -720,7 +720,7 @@ def _checkpoint_parameter_audit_report(reader):
         "  It does not infer missing values, load tensor payloads, or validate numerical weights.",
         "  A path appearing in every block is a structural observation, not proof of its runtime use.",
     ])
-    return "\\n".join(lines)
+    return "\n".join(lines)
 
 
 class LTX2CheckpointParameterAudit(LTX2GGUFInspect):
@@ -737,7 +737,7 @@ class LTX2CheckpointParameterAudit(LTX2GGUFInspect):
         report = _checkpoint_parameter_audit_report(reader)
         block_count = len({
             int(match.group(1)) for tensor in reader.tensors
-            if (match := re.search(r"transformer_blocks\\.(\\d+)\\.", tensor[0]))
+            if (match := re.search(r"transformer_blocks\.(\d+)\.", tensor[0]))
         })
         print("[LTX-2 TEST 007] checkpoint parameter audit completed")
         print(f"[LTX-2 TEST 007] {len(reader.tensors)} tensors | {block_count} blocks")
