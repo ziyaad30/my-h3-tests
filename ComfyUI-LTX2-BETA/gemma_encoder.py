@@ -70,6 +70,15 @@ def load_gemma(model_path: str, connector_path: str, gpu_layers: int,
     from llama_cpp import Llama
     from llama_cpp import llama_cpp as binding
 
+    if llama_wheel_path.strip():
+        try:
+            Path(binding.__file__).resolve().relative_to(Path(wheel_dir))
+        except ValueError as exc:
+            raise RuntimeError(
+                "llama_cpp was already imported from a different location. "
+                "Restart ComfyUI and set llama_wheel_path before another node imports llama_cpp."
+            ) from exc
+
     if not hasattr(binding, "llama_get_gemma3_layer_outputs"):
         raise RuntimeError(
             "Installed llama_cpp lacks llama_get_gemma3_layer_outputs. "
