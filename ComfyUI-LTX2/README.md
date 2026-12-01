@@ -275,3 +275,8 @@ Adds **LTX-2 Video RoPE Angle Cast Check (Test 038)**. It forms identical FP64 a
 ### Test 039 — CPU/CUDA FP64 RoPE Arithmetic Stage Isolation
 
 Adds **LTX-2 Video RoPE FP64 Stage Check (Test 039)**. It mirrors the production FP64 position-to-angle operations on CPU and CUDA and compares midpoint, division, multiply-by-two, subtract-one, and frequency-product stages separately. It also compares final FP32 angles and reports the largest differing FP64 product with its distance to adjacent FP32 rounding midpoints. This uses the same synthetic position grid as Tests 036–038; it does not validate the distilled checkpoint's RoPE configuration. CUDA required; no CPU fallback.
+
+
+### Test 040 — Production RoPE Python-Scalar Semantics
+
+Adds **LTX-2 Video RoPE Scalar Semantics Check (Test 040)**. It reproduces the production RoPE expression using Python-float max-position divisors and the original multiply-by-two/subtract-one expression, then compares CPU and CUDA FP64 intermediates and final FP32 angles. A control path uses explicit FP64 divisor tensors, matching the setup used by Test 039. This checks whether Python scalar handling explains the discrepancy observed in Test 037. Positions remain synthetic; this does not validate production patchifier positions or checkpoint-specific RoPE metadata. CUDA required; no CPU fallback.
