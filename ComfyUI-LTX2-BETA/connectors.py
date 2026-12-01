@@ -153,7 +153,7 @@ def encode_av_contexts(gemma_handle,features:torch.Tensor,attention_mask:torch.T
         context,mask=_run_one_connector(module,features,attention_mask)
         outputs.append(context)
         masks.append(mask)
-        print(f"[LTX-2 BETA B1.2] {modality} connector | input={tuple(features.shape)} | output={tuple(context.shape)} | dtype={context.dtype} | finite=True")
+        print(f"[LTX-2 BETA B1.3] {modality} connector | input={tuple(features.shape)} | output={tuple(context.shape)} | dtype={context.dtype} | finite=True")
     if outputs[0].shape!=outputs[1].shape:
         raise RuntimeError(f"Video/audio connector output mismatch: {tuple(outputs[0].shape)} vs {tuple(outputs[1].shape)}")
     if masks[0].shape!=masks[1].shape or not torch.equal(masks[0],masks[1]):
