@@ -144,7 +144,7 @@ def run_b51(checkpoint, video_latent, audio_latent, video_context, audio_context
 
     torch.cuda.synchronize()
     if not torch.isfinite(vo).all() or not torch.isfinite(ao).all():
-        raise RuntimeError("B5.1 produced NaN or Inf")
+        raise RuntimeError("Streamed AV forward produced NaN or Inf")
     elapsed = (time.perf_counter()-started)*1000
     peak = torch.cuda.max_memory_allocated()/(1024**2)
     quant = ", ".join(f"{k}={v}" for k,v in sorted(counts.items()))
