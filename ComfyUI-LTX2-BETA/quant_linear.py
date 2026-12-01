@@ -60,7 +60,7 @@ def _read_dense_bias(reader, tensor_name, out_features, device, target_dtype):
 
 
 class LTX2DenseLinear:
-    """F32/BF16 linear; retains native checkpoint dtype on the selected device."""
+    """F32/BF16 linear with a device-supported execution dtype."""
     def __init__(self, weight, tensor_name, in_features, out_features, dtype_name, bias=None):
         if weight.ndim != 2 or tuple(weight.shape) != (out_features, in_features):
             raise ValueError("Dense weight must be [out_features, in_features]")
