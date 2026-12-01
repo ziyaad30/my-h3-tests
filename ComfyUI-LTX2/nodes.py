@@ -44,6 +44,7 @@ from .video_rope_angle_cast_diagnostics import LTX2VideoRoPEAngleCastCheck
 from .video_rope_fp64_stage_diagnostics import LTX2VideoRoPEFP64StageCheck
 from .video_rope_scalar_semantics_diagnostics import LTX2VideoROPEScalarSemanticsCheck
 from .video_rope_reciprocal_semantics_diagnostics import LTX2VideoROPEReciprocalSemanticsCheck
+from .video_patchifier_position_diagnostics import LTX2VideoPatchifierPositionCheck
 from .triton_kquant import (
     LTX2FusedKQuantTritonMatVec,
     LTX2FusedKQuantTritonBatchedLinear,
@@ -95,6 +96,7 @@ NODE_CLASS_MAPPINGS = {
     "LTX2VideoRoPEFP64StageCheck": LTX2VideoRoPEFP64StageCheck,
     "LTX2VideoROPEScalarSemanticsCheck": LTX2VideoROPEScalarSemanticsCheck,
     "LTX2VideoROPEReciprocalSemanticsCheck": LTX2VideoROPEReciprocalSemanticsCheck,
+    "LTX2VideoPatchifierPositionCheck": LTX2VideoPatchifierPositionCheck,
 }
 
 NODE_DISPLAY_NAME_MAPPINGS = {
@@ -122,6 +124,7 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     "LTX2RealQProjectionNormCheck": "LTX-2 Real Q Projection + RMSNorm Check (Test 022)",
     "LTX2RealQKRoPECheck": "LTX-2 Real Q/K + RMSNorm + RoPE Check (Test 023)",
     "LTX2RealQKRoPEReciprocalReferenceCheck": "LTX-2 Real Q/K + CUDA-Matched RoPE Reference (Test 042)",
+    "LTX2RealQKRoPEReciprocalReferenceCheck": "LTX-2 Real Q/K + CUDA-Matched RoPE Reference (Test 042)",
     "LTX2RealVideoSelfAttentionCheck": "LTX-2 Real Video Self-Attention Check (Test 024)",
     "LTX2RealVideoTextCrossAttentionCheck": "LTX-2 Real Video Text Cross-Attention Check (Test 025)",
     "LTX2RealVideoFFNCheck": "LTX-2 Real Video FFN Check (Test 026)",
@@ -140,4 +143,5 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     "LTX2VideoRoPEFP64StageCheck": "LTX-2 Video RoPE FP64 Stage Check (Test 039)",
     "LTX2VideoROPEScalarSemanticsCheck": "LTX-2 Video RoPE Scalar Semantics Check (Test 040)",
     "LTX2VideoROPEReciprocalSemanticsCheck": "LTX-2 Video RoPE Reciprocal Semantics Check (Test 041)",
+    "LTX2VideoPatchifierPositionCheck": "LTX-2 Actual Latent Patchifier Positions (Test 043)",
 }
