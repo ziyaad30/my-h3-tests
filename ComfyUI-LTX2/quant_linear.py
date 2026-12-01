@@ -659,7 +659,7 @@ def _ltx2_rms_norm_numpy(values, weight, eps=1e-6):
     return normalized * weight[None, :]
 
 
-def _real_qk_rope_report(reader, sample_type, positions_override=None):
+def _real_qk_rope_report(reader, sample_type, positions_override=None, token_counts=(1, 4)):
     """Validate real Q/K projections, full-width RMSNorm, and 3-axis video RoPE."""
     import os
     import numpy as np
@@ -747,12 +747,13 @@ def _real_qk_rope_report(reader, sample_type, positions_override=None):
             raise ValueError(
                 "positions_override must have shape [1, 3, tokens, 2]."
             )
-        if positions_override.shape[2] < 4:
+        if positions_override.shape[2] < max(token_counts):
             raise ValueError(
-                "The supplied position grid must contain at least four tokens."
+                f"The supplied position grid has {positions_override.shape[2]} tokens; "
+                f"at least {max(token_counts)} are required."
             )
 
-    for token_count in (1, 4):
+    for token_count in token_counts:
         indices = np.arange(q_layer.in_features, dtype=np.float32)
         input_cpu = np.stack([
             np.sin(indices * np.float32(0.013 + i * 0.001))
