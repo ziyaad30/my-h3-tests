@@ -11,6 +11,7 @@ from .adaln_reference_probe import LTX2AdaLNReferenceProbe
 from .latent_patchify_reference_probe import LTX2LatentPatchifyReferenceProbe
 from .full_forward_probe import LTX2FullAVForwardProbe
 from .ffn_reference_probe import LTX2AudioFFNReferenceProbe
+from .ffn_adaln_reference_probe import LTX2AudioFFNAdaLNReferenceProbe
 
 class LTX2GemmaGGUFLoader:
     @classmethod
@@ -94,6 +95,7 @@ NODE_CLASS_MAPPINGS={
     "LTX2LatentPatchifyReferenceProbe":LTX2LatentPatchifyReferenceProbe,
     "LTX2FullAVForwardProbe":LTX2FullAVForwardProbe,
     "LTX2AudioFFNReferenceProbe":LTX2AudioFFNReferenceProbe,
+    "LTX2AudioFFNAdaLNReferenceProbe":LTX2AudioFFNAdaLNReferenceProbe,
 }
 NODE_DISPLAY_NAME_MAPPINGS={
     "LTX2GemmaGGUFLoader":"LTX-2 Beta: Gemma GGUF Loader",
@@ -108,4 +110,5 @@ NODE_DISPLAY_NAME_MAPPINGS={
     "LTX2LatentPatchifyReferenceProbe":"LTX-2 Beta: Latent Patchify + Projection Numerical Reference (B5.3)",
     "LTX2FullAVForwardProbe":"LTX-2 Beta: Full 48-Block AV Forward (B6)",
     "LTX2AudioFFNReferenceProbe":"LTX-2 Beta: Audio FFN Numerical Reference (B6.1)",
+    "LTX2AudioFFNAdaLNReferenceProbe":"LTX-2 Beta: Audio FFN AdaLN + Gate Reference (B6.2)",
 }
