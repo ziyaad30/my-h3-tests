@@ -32,6 +32,7 @@ from .video_ffn_adaln_diagnostics import LTX2RealVideoFFNAdalnCheck
 from .video_adaln_timestep_diagnostics import LTX2RealVideoAdalnTimestepCheck
 from .video_self_attn_adaln_diagnostics import LTX2RealVideoSelfAttentionAdalnCheck
 from .video_self_attn_complete_diagnostics import LTX2RealVideoSelfAttentionCompleteCheck
+from .video_ffn_complete_diagnostics import LTX2RealVideoFFNCompleteCheck
 from .triton_kquant import (
     LTX2FusedKQuantTritonMatVec,
     LTX2FusedKQuantTritonBatchedLinear,
@@ -71,6 +72,7 @@ NODE_CLASS_MAPPINGS = {
     "LTX2RealVideoAdalnTimestepCheck": LTX2RealVideoAdalnTimestepCheck,
     "LTX2RealVideoSelfAttentionAdalnCheck": LTX2RealVideoSelfAttentionAdalnCheck,
     "LTX2RealVideoSelfAttentionCompleteCheck": LTX2RealVideoSelfAttentionCompleteCheck,
+    "LTX2RealVideoFFNCompleteCheck": LTX2RealVideoFFNCompleteCheck,
 }
 
 NODE_DISPLAY_NAME_MAPPINGS = {
@@ -104,4 +106,5 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     "LTX2RealVideoAdalnTimestepCheck": "LTX-2 Real Video AdaLN Timestep Check (Test 028)",
     "LTX2RealVideoSelfAttentionAdalnCheck": "LTX-2 Real Video Self-Attention AdaLN Check (Test 029)",
     "LTX2RealVideoSelfAttentionCompleteCheck": "LTX-2 Integrated Video Self-Attention Residual Check (Test 030)",
+    "LTX2RealVideoFFNCompleteCheck": "LTX-2 Integrated Video FFN Residual Check (Test 031)",
 }
