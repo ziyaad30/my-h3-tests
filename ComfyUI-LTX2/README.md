@@ -257,3 +257,8 @@ Adds **LTX-2 Video Self-Attention Sequence Isolation (Test 034)** to pinpoint lo
 ### Test 035 — CUDA Video RoPE Precision Isolation
 
 Adds **LTX-2 Video RoPE Precision Check (Test 035)**. It uses the selected checkpoint's real Q/K quantized projections, biases, and RMSNorm vectors at 8, 16, and 32 tokens, then compares CUDA FP32-trig RoPE, CUDA FP64-trig RoPE, CPU PyTorch RoPE, and the independent NumPy reference on identical normalized inputs. Each line reports only projection, normalization, and RoPE comparison maxima. This isolates CUDA trigonometric precision from projection/reference differences; it does not run attention or the rest of the transformer block. CUDA required; no CPU fallback.
+
+
+### Test 036 — Video RoPE Coefficient Isolation
+
+Adds **LTX-2 Video RoPE Coefficient Check (Test 036)**. Using identical GPU-produced normalized Q/K inputs, it compares CUDA and CPU position midpoints, normalized positions, angles, cosine/sine coefficients, and final rotations. It also compares CUDA FP64-trig coefficients against CPU coefficients. Output is limited to one line per token count and Q/K. CUDA required; no CPU fallback.
