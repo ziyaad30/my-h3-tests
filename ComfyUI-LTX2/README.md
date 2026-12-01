@@ -141,3 +141,10 @@ The reference independently decodes row-aligned weight chunks with `gguf-py` and
 Adds **LTX-2 Fused K-Quant Triton Token Sweep (Test 018)** and extracts the packed-weight launch into a reusable `_fused_kquant_linear` operation. The operation accepts packed Q3_K/Q5_K weights, a two-dimensional input matrix shaped `[tokens, input_features]`, and an output matrix shaped `[tokens, output_features]`.
 
 The ComfyUI test runs the same projection at 1, 4, 8, and 16 tokens and compares each result against independent row-chunk decoding with `gguf-py` plus NumPy matrix multiplication. It reports correctness for each token count. This is still a single linear projection test: it does not yet measure representative transformer throughput, reuse decoded weights across token vectors inside a Triton program, or execute a transformer block.
+
+
+### Test 019 — Tiled Packed K-Quant Triton Linear
+
+Adds **LTX-2 Tiled K-Quant Triton Linear (Test 019)**. Each Triton program handles one output row and a tile of up to four token vectors. It decodes each 256-value Q3_K or Q5_K block once in that program, broadcasts the decoded values across the token tile, and accumulates the token projections. The final partial token tile is masked using the actual token count.
+
+The node compares token counts 1, 4, 8, and 16 against the same independent `gguf-py` chunk-decoded NumPy reference used by Test 017. This validates numerical correctness of the tiled mapping; it does not yet establish a speedup. Run Test 019 for both Q3_K and Q5_K before using the kernel in transformer layers.
