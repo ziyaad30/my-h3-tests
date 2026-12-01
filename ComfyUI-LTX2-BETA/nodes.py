@@ -89,5 +89,5 @@ NODE_DISPLAY_NAME_MAPPINGS={
     "LTX2AVTextConnectors":"LTX-2 Beta: AV Text Connectors",
     "LTX2BuildConditioning":"LTX-2 Beta: Build CONDITIONING",
     "LTX2KQuantPairedProjectionProbe":"LTX-2 Beta: Paired Q3_K + Q5_K Projection Test (B4.1)",
-    "LTX2DenseProjectionProbe":"LTX-2 Beta: Automatic F32 + BF16 Projection Test (B4.2.1)",
+    "LTX2DenseProjectionProbe":"LTX-2 Beta: Available Dense Projection Test (B4.2.2)",
 }
