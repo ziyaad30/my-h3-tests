@@ -126,7 +126,10 @@ def run_b51(checkpoint, video_latent, audio_latent, video_context, audio_context
     # but no longer needs to keep the setup-stage block object alive.
     del first
     vo, ao = video, audio
+    from comfy.utils import ProgressBar
     counts, clear_count, block_ids = {}, 0, []
+    block_rms = []
+    pbar = ProgressBar(block_count)
     with torch.inference_mode():
         for i in range(block_count):
             idx = block_start + i
@@ -135,6 +138,12 @@ def run_b51(checkpoint, video_latent, audio_latent, video_context, audio_context
             for kind, count in bw.quant_counts.items():
                 counts[kind] = counts.get(kind, 0) + count
             block_ids.append(idx)
+            block_rms.append((
+                idx,
+                vo.float().square().mean().sqrt().item(),
+                ao.float().square().mean().sqrt().item(),
+            ))
+            pbar.update_absolute(i + 1)
             del bw
             if (i + 1) % blocks_per_chunk == 0 or i + 1 == block_count:
                 torch.cuda.synchronize()
@@ -159,6 +168,8 @@ def run_b51(checkpoint, video_latent, audio_latent, video_context, audio_context
         f"TIMESTEP: {timestep:.6g} normalized | LTX multiplier=1000 | AdaLN 6+6; AV cross 4+1+4+1",
         f"RoPE: actual latent-derived start/end coordinates | FPS={frame_rate:g} | causal={bool(causal_temporal_positioning)}",
         f"REAL PROJECTIONS: {sum(counts.values())} | formats: {quant}",
+        "PER-BLOCK RMS TRACE (block | video | audio):",
+        *[f"  {idx:02d} | {vrms:.7g} | {arms:.7g}" for idx, vrms, arms in block_rms],
         f"VIDEO OUTPUT: {tuple(vo.shape)} | finite=True | RMS={vo.square().mean().sqrt().item():.7g}",
         f"AUDIO OUTPUT: {tuple(ao.shape)} | finite=True | RMS={ao.square().mean().sqrt().item():.7g}",
         f"TOTAL B5.1 TIME: {elapsed:.3f} ms | CUDA PEAK ALLOCATED: {peak:.1f} MiB",
