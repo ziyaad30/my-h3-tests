@@ -22,6 +22,7 @@ from .triton_kquant import (
     LTX2FusedKQuantTritonMatVec,
     LTX2FusedKQuantTritonBatchedLinear,
     LTX2FusedKQuantTritonTokenSweep,
+    LTX2FusedKQuantTritonTiledLinear,
 )
 
 NODE_CLASS_MAPPINGS = {
@@ -43,6 +44,7 @@ NODE_CLASS_MAPPINGS = {
     "LTX2FusedKQuantTritonMatVec": LTX2FusedKQuantTritonMatVec,
     "LTX2FusedKQuantTritonBatchedLinear": LTX2FusedKQuantTritonBatchedLinear,
     "LTX2FusedKQuantTritonTokenSweep": LTX2FusedKQuantTritonTokenSweep,
+    "LTX2FusedKQuantTritonTiledLinear": LTX2FusedKQuantTritonTiledLinear,
 }
 
 NODE_DISPLAY_NAME_MAPPINGS = {
@@ -64,4 +66,5 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     "LTX2FusedKQuantTritonMatVec": "LTX-2 Fused K-Quant Triton MatVec (Test 016)",
     "LTX2FusedKQuantTritonBatchedLinear": "LTX-2 Fused K-Quant Triton Batched Linear (Test 017)",
     "LTX2FusedKQuantTritonTokenSweep": "LTX-2 Fused K-Quant Triton Token Sweep (Test 018)",
+    "LTX2FusedKQuantTritonTiledLinear": "LTX-2 Tiled K-Quant Triton Linear (Test 019)",
 }
