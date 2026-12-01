@@ -247,3 +247,8 @@ This checkpoint's six-group table selects the non-cross-attention-AdaLN path: te
 ### Test 033 — Integrated Video Block Sequence Check
 
 Adds **LTX-2 Integrated Video Transformer Block Sequence Check (Test 033)**. This repeats the Test 032 video-only three-sublayer path with longer synthetic sequences: 8, 16, and 32 video tokens attending to 32 synthetic text-context vectors. It retains the selected checkpoint's actual self-attention, direct post-self-attention RMSNorm text cross-attention, FFN, checkpoint biases/norms, six-group AdaLN table, timestep network, and residual/gating operations. The independent CPU reference uses NumPy and gguf-py Q3_K/Q5_K decoding. This increases sequence coverage but remains synthetic-input validation; it does not add audio/video exchange, prompt AdaLN, production masks/positions, patchification, or the complete multimodal block. Run Q3_K and Q5_K separately. CUDA and gguf-py are required; there is no CPU fallback.
+
+
+### Test 034 — Video Self-Attention Sequence Isolation
+
+Adds **LTX-2 Video Self-Attention Sequence Isolation (Test 034)** to pinpoint long-sequence numerical divergence. It compares Q/K/V projections, Q/K RMSNorm, RoPE, attention scores, softmax probabilities, value aggregation, and output projection against the independent NumPy/gguf-py reference at 8, 16, and 32 video tokens. Uses actual Q3_K block 10 or Q5_K block 0 checkpoint weights. Output is summarized by stage; CUDA required, no CPU fallback. This isolates self-attention only and does not execute text cross-attention or FFN.
