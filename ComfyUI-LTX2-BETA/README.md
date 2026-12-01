@@ -6,7 +6,7 @@ Clean ComfyUI custom-node package for ltx-2-19b-distilled-Q3_K_S.gguf.
 
 1. **Gemma GGUF Loader** loads Gemma3 through the custom llama-cpp-python build and validates the distilled checkpoint inventory.
 2. **Gemma Prompt Features** captures all 49 Gemma states, applies the verified 19B V1 normalization, and streams the BF16 aggregate projection in CUDA row chunks.
-3. **AV Text Connectors** uses ComfyUI's official 2-block Embeddings1DConnector implementation. It strictly validates each modality's 29 tensor names, shapes and BF16 dtype, then runs video and audio sequentially and returns separate BF16 contexts and a binary attention mask.
+3. **AV Text Connectors** uses ComfyUI's official 2-block Embeddings1DConnector implementation. It strictly validates each modality's 29 tensor names, shapes and BF16 dtype, then runs video and audio sequentially and returns separate BF16 contexts and a binary attention mask. As in the reference Lightricks processor, invalid/padded output positions are explicitly zeroed with that mask.
 4. **Build CONDITIONING** concatenates video and audio contexts on the final feature axis and returns standard ComfyUI `CONDITIONING`: `[[context, {"attention_mask": mask}]]`.
 
 The connector stage uses ComfyUI's own attention, FFN, RMSNorm, RoPE and learned-register implementation. On GTX 1650 / sm75, connector execution is FP16 with local PyTorch SDPA; checkpoint weights and CPU outputs remain BF16. Only one modality connector is placed on CUDA at a time. CUDA is required; there is no CPU inference fallback.
@@ -32,7 +32,7 @@ Copy this ComfyUI-LTX2-BETA directory into ComfyUI/custom_nodes/, then restart C
 
 ## Validation status
 
-Tests 052, 053 and 054 passed according to user-run diagnostic logs. The B0 Gemma loader/prompt-feature smoke test passed. The B1.2 connector forward test passed on the user's GTX 1650: video and audio outputs were both finite BF16 `[1,1024,3840]` tensors.
+Tests 052, 053 and 054 passed according to user-run diagnostic logs. The B0 Gemma loader/prompt-feature smoke test passed. The B1.3 connector forward test passed on the user's GTX 1650: video and audio outputs were both finite BF16 `[1,1024,3840]` tensors.
 
 B2.0 standard CONDITIONING construction is implemented with runtime shape, dtype, mask and finite-value checks; it still requires a user-run ComfyUI test. This is not yet a complete LTX-2 generation pipeline.
 

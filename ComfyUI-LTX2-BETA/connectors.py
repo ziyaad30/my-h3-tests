@@ -125,6 +125,8 @@ def _run_one_connector(module,features:torch.Tensor,attention_mask:torch.Tensor)
     binary_mask=(connector_mask<1e-6).reshape(encoded.shape[0],-1)
     if binary_mask.shape[1]!=encoded.shape[1]:
         raise RuntimeError(f"Connector mask shape {tuple(binary_mask.shape)} does not match sequence length {encoded.shape[1]}")
+    # Match the reference Lightricks processor: explicitly zero invalid/padded tokens.
+    encoded=encoded * binary_mask.unsqueeze(-1).to(dtype=encoded.dtype)
     result=encoded.to(device="cpu",dtype=torch.bfloat16).contiguous()
     result_mask=binary_mask.to(device="cpu").contiguous()
     del hidden,encoded,connector_mask,binary_mask
@@ -132,7 +134,7 @@ def _run_one_connector(module,features:torch.Tensor,attention_mask:torch.Tensor)
     del module
     torch.cuda.synchronize()
     torch.cuda.empty_cache()
-    print(f"[LTX-2 BETA B1.2] Connector attention=PyTorch SDPA | execution=FP16 | mask=FP16 | attention_modules={attention_modules} | output=BF16")
+    print(f"[LTX-2 BETA B1.3] Connector attention=PyTorch SDPA | execution=FP16 | mask=FP16 | attention_modules={attention_modules} | output=BF16")
     return result,result_mask
 
 

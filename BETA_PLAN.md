@@ -25,7 +25,7 @@ Diagnostic implementation does not equal full-model validation.
 Implemented and user-smoke-tested: Gemma3 GGUF, custom 49-state capture, verified 19B V1 normalization, streamed aggregate projection and pre-connector [1,T,3840] features. The loader validates the aggregate shape and 29+29 AV connector tensor counts.
 
 ### B1 — AV text connectors
-Implemented and user-tested on GTX 1650: official ComfyUI Embeddings1DConnector for both modalities. Exact state-dict keys, shapes and BF16 dtype are checked; each connector runs sequentially using local PyTorch SDPA in FP16 on sm75 and returns CPU BF16 contexts plus a boolean validity mask. Both contexts passed finite checks with shape [1,1024,3840].
+Implemented and user-tested on GTX 1650: official ComfyUI Embeddings1DConnector for both modalities. Exact state-dict keys, shapes and BF16 dtype are checked; each connector runs sequentially using local PyTorch SDPA in FP16 on sm75 and returns CPU BF16 contexts plus a boolean validity mask, and explicitly zeros invalid output positions as in the Lightricks reference processor. Both contexts passed finite checks with shape [1,1024,3840].
 
 ### B2 — Standard ComfyUI CONDITIONING
 Implemented: concatenate video and audio contexts on the last dimension and package the result as standard [[context, {"attention_mask": mask}]] CONDITIONING. Runtime checks validate shapes, mask dtype/alignment and finite values.
