@@ -34,11 +34,11 @@ def _adaln(weights, prefix, t, width, count, multiplier=1000.0):
 
 
 def _expand(x, n):
-    if x.shape[1] == n:
-        return x.contiguous()
-    if x.shape[1] != 1:
-        raise ValueError(f"Cannot expand {x.shape[1]} AdaLN timestep(s) to {n} tokens")
-    return x.expand(-1, n, -1, -1).contiguous()
+    # Keep scalar/per-sample timesteps compressed. The block's AdaLN additions
+    # broadcast across tokens, matching ComfyUI CompressedTimestep behaviour.
+    if x.shape[1] not in (1, n):
+        raise ValueError(f"AdaLN timestep count {x.shape[1]} cannot cover {n} tokens")
+    return x.contiguous()
 
 
 def _make_modulation(w, b, nv, na, t):
