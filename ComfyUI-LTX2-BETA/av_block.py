@@ -247,10 +247,19 @@ class GGUFBlockWeights:
     def ada(self, table, timestep, start, stop):
         return (table[start:stop].view(1, 1, stop - start, -1) + timestep[:, :, start:stop, :]).unbind(dim=2)
 
-    def feed_forward(self, module, x, dim, hidden):
+    @staticmethod
+    def _trace_rms(trace, name, tensor):
+        if trace is not None:
+            trace[name] = tensor.float().square().mean().sqrt().item()
+
+    def feed_forward(self, module, x, dim, hidden, trace=None):
+        self._trace_rms(trace, f"{module}_input", x)
         projected = self.linear(f"{module}.net.0.proj.weight", x, dim, hidden)
+        self._trace_rms(trace, f"{module}_project", projected)
         activated = F.gelu(projected, approximate="tanh")
+        self._trace_rms(trace, f"{module}_gelu", activated)
         result = self.linear(f"{module}.net.2.weight", activated, hidden, dim)
+        self._trace_rms(trace, f"{module}_output", result)
         del projected, activated
         return result
 
@@ -376,16 +385,30 @@ class GGUFBlockWeights:
         v_shift, v_scale = self.ada(v_table, v_ts, 3, 5)
         v_ff_input = video * torch.rsqrt(video.square().mean(dim=-1, keepdim=True) + ACTIVATION_NORM_EPS)
         v_ff_input = v_ff_input * (1 + v_scale) + v_shift
-        v_ff = self.feed_forward("ff", v_ff_input, VIDEO_DIM, self.video_ff_hidden)
+        trace_video_ffn = stage_trace if stage_trace is not None and stage_trace.get("trace_video_ffn") else None
+        if trace_video_ffn is not None:
+            self._trace_rms(trace_video_ffn, "video_ffn_residual_in", video)
+            self._trace_rms(trace_video_ffn, "video_ffn_norm_adaln", v_ff_input)
+        v_ff = self.feed_forward("ff", v_ff_input, VIDEO_DIM, self.video_ff_hidden, trace_video_ffn)
         v_ff_gate = self.ada(v_table, v_ts, 5, 6)[0]
+        if trace_video_ffn is not None:
+            self._trace_rms(trace_video_ffn, "video_ffn_gate", v_ff_gate)
+            self._trace_rms(trace_video_ffn, "video_ffn_gated_update", v_ff * v_ff_gate)
         video = video + v_ff * v_ff_gate
+        if trace_video_ffn is not None:
+            self._trace_rms(trace_video_ffn, "video_ffn_residual_out", video)
 
         a_shift, a_scale = self.ada(a_table, a_ts, 3, 5)
         a_ff_input = audio * torch.rsqrt(audio.square().mean(dim=-1, keepdim=True) + ACTIVATION_NORM_EPS)
         a_ff_input = a_ff_input * (1 + a_scale) + a_shift
-        a_ff = self.feed_forward("audio_ff", a_ff_input, AUDIO_DIM, self.audio_ff_hidden)
+        self._trace_rms(stage_trace, "audio_ffn_residual_in", audio)
+        self._trace_rms(stage_trace, "audio_ffn_norm_adaln", a_ff_input)
+        a_ff = self.feed_forward("audio_ff", a_ff_input, AUDIO_DIM, self.audio_ff_hidden, stage_trace)
         a_ff_gate = self.ada(a_table, a_ts, 5, 6)[0]
+        self._trace_rms(stage_trace, "audio_ffn_gate", a_ff_gate)
+        self._trace_rms(stage_trace, "audio_ffn_gated_update", a_ff * a_ff_gate)
         audio = audio + a_ff * a_ff_gate
+        self._trace_rms(stage_trace, "audio_ffn_residual_out", audio)
         if stage_trace is not None:
             stage_trace["audio_ffn"] = audio.float().square().mean().sqrt().item()
 
