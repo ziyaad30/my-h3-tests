@@ -80,9 +80,17 @@ def run_b64(checkpoint, video_latent, audio_latent, video_context, audio_context
         raise ValueError(f"Unexpected video FFN residual shape: {residual.shape}")
     shift = reference_table[3].reshape(1, 1, VIDEO_DIM) + reference_modulation[:, :, 3, :]
     scale = reference_table[4].reshape(1, 1, VIDEO_DIM) + reference_modulation[:, :, 4, :]
-    normalized = residual * np.reciprocal(
-        np.sqrt(np.mean(np.square(residual), axis=-1, keepdims=True) + ACTIVATION_NORM_EPS)
+    # Accumulate the independent CPU RMS reduction in float64. At block 47,
+    # residual magnitudes are large enough that NumPy's default float32 mean
+    # introduces avoidable reduction error versus torch's CUDA reduction. Cast
+    # the inverse-RMS factor back to float32 before applying the affine terms.
+    mean_square = np.mean(
+        np.square(residual.astype(np.float64)), axis=-1, keepdims=True
     )
+    inverse_rms = np.reciprocal(
+        np.sqrt(mean_square + ACTIVATION_NORM_EPS)
+    ).astype(np.float32)
+    normalized = residual * inverse_rms
     normalized = normalized * (1.0 + scale) + shift
     actual_input = np.asarray(capture["input"], dtype=np.float32)
     progress.update_absolute(2)
