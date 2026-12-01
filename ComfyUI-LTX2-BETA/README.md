@@ -120,3 +120,8 @@ The B6 forward report now includes detailed FFN activation RMS values for audio 
 ### B6.1 — Audio FFN numerical reference
 
 A focused CPU-vs-CUDA comparison for block 4's audio FFN. The node streams blocks 0–4, captures the actual block-4 FFN tensors, independently dequantizes its Q3_K/Q5_K GGUF matrices on CPU, and compares projection, tanh GELU, output projection, gated update and residual addition. It uses the captured checkpoint gate on both paths to isolate FFN math. Native ComfyUI progress is shown per block. Implemented; awaits a user-side GPU run.
+
+
+## B7 — Final AV output projections and latent unpatchification
+
+Adds **LTX-2 Beta: Final AV Output + Unpatchify (B7)**. It streams all 48 transformer blocks, applies the checkpoint video/audio output timestep embeddings and learned scale-shift tables, runs `proj_out` and `audio_proj_out`, then uses ComfyUI's video and audio patchifiers to reconstruct latent-shaped velocity tensors. The node exposes separate video/audio `LATENT` outputs and displays native progress during block execution and output reconstruction. This is not yet a sampler or decoded video.
