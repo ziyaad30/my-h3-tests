@@ -120,3 +120,11 @@ Runs the local Q3_K or Q5_K decoder on bounded matrix chunks, transfers each dec
 Checks that Triton is installed in the ComfyUI Python environment and can compile and execute a small CUDA kernel on the active GPU. It reports the GPU name, compute capability, PyTorch version, Triton version, and exact output comparison for 4,096 values. CUDA is required; there is no CPU fallback.
 
 This is a runtime capability check only. It does not yet decode packed Q3_K/Q5_K values inside Triton, perform fused quantized matrix-vector multiplication, or run transformer inference. The test and planned fused-kernel path do not use `torch.compile`; Triton JIT is used directly. Triton remains optional for importing the custom-node package. Run **LTX-2 Triton CUDA Capability (Test 015)** from **LTX-2/Diagnostics**.
+
+### Test 016 — Fused Triton Q3_K/Q5_K Matrix-Vector Comparison
+
+Adds **LTX-2 Fused K-Quant Triton MatVec (Test 016)**. Select Q3_K or Q5_K. The node transfers the selected projection's packed bytes to CUDA; a Triton JIT kernel decodes the packed quantization values and accumulates each output row's matrix-vector product directly on the GPU. It does not create a decoded FP32 weight matrix on the GPU.
+
+The reference path independently decodes row-aligned chunks with the installed `gguf-py` decoder and computes the matrix-vector product with NumPy on the CPU. The output vectors are compared with `rtol=1e-4` and `atol=1e-4`. CUDA and `gguf-py` are required; there is no CPU fallback for the fused kernel. This test does not execute a transformer block or run model inference.
+
+Run both **Q3_K** and **Q5_K** separately from **LTX-2/Diagnostics**. Test 016 is the first packed-weight Triton matvec test; it must pass both formats before this kernel is treated as validated.
