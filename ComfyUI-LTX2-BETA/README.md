@@ -37,9 +37,3 @@ Tests 052, 053 and 054 passed according to user-run diagnostic logs. The B0 Gemm
 B2.0 standard CONDITIONING construction passed the user's ComfyUI test with context `[1,1024,7680]`, float32 CPU storage, a boolean `[1,1024]` mask and finite values. Upstream ComfyUI LTXAV source inspection confirms that its `extra_conds` path consumes `attention_mask` metadata and its `preprocess_text_embeds` accepts an already-processed context with the combined video+audio width. The actual target model forward pass is not yet tested. This is not yet a complete LTX-2 generation pipeline.
 
 See BETA_PLAN.md for the production milestones.
-
-## B3.0 — GGUF checkpoint manifest
-
-The **Inspect LTX-2 GGUF Manifest** node reads the selected GGUF header and tensor directory only. It reports architecture metadata, tensor and quantization counts, detected transformer-block coverage, attention/FFN module presence, selected-block tensor names/shapes, and top-level conditioning/output tensor names. It does not read tensor payloads, allocate model weights, or run inference. The 48-block check is reported as PASS or REVIEW; the node does not invent missing tensor mappings.
-
-Connect the node's STRING output to a text preview, or read the report in the node execution log. Use the target ltx-2-19b-distilled-Q3_K_S.gguf checkpoint.
