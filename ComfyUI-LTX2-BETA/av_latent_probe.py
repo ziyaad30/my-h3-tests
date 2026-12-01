@@ -122,12 +122,15 @@ def run_b51(checkpoint, video_latent, audio_latent, video_context, audio_context
     del vt, at, vlat, alat
     torch.cuda.empty_cache()
 
+    # Release the setup wrapper before transformer execution. It retains the GGUF reader,
+    # but no longer needs to keep the setup-stage block object alive.
+    del first
     vo, ao = video, audio
     counts, clear_count, block_ids = {}, 0, []
     with torch.inference_mode():
         for i in range(block_count):
             idx = block_start + i
-            bw = first if i == 0 else GGUFBlockWeights(reader, idx)
+            bw = GGUFBlockWeights(reader, idx)
             vo, ao = bw.forward(vo, ao, vctx, actx, mask, vpe, ape, vcross, across, modulation=modulation)
             for kind, count in bw.quant_counts.items():
                 counts[kind] = counts.get(kind, 0) + count
@@ -163,7 +166,7 @@ def run_b51(checkpoint, video_latent, audio_latent, video_context, audio_context
         "SCOPE: real ComfyUI LATENT inputs and checkpoint patchify/AdaLN/caption/block weights; no sampler, final output projection, VAE decode or generation.",
     ])
     print(f"[LTX-2 BETA B5.1] blocks={len(block_ids)} | video={nv} | audio={na} | t={timestep:.4f} | total={elapsed:.1f}ms")
-    del first, reader, vctx, actx, mask, modulation, vo, ao, vpe, ape, vcross, across
+    del reader, vctx, actx, mask, modulation, vo, ao, vpe, ape, vcross, across
     gc.collect()
     torch.cuda.empty_cache()
     return report
