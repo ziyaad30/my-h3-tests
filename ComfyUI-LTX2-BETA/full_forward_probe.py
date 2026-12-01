@@ -49,6 +49,7 @@ class LTX2FullAVForwardProbe:
             "RESULT: EXECUTED | target-GPU numerical validation pending",
             "RESULT: EXECUTED | full-forward numerical validation and decoded generation pending",
         )
+        report = report.replace("TOTAL B5.1 TIME:", "TOTAL B6 TIME:")
         report = report.replace(
             "SCOPE: real ComfyUI LATENT inputs and checkpoint patchify/AdaLN/caption/block weights; no sampler, final output projection, VAE decode or generation.",
             "SCOPE: all 48 real checkpoint AV transformer blocks, real ComfyUI latent inputs, caption projections and checkpoint AdaLN. Final output projection, sampler schedule, VAE decode and generated video are not included.",
