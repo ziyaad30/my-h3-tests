@@ -14,6 +14,7 @@ from .payload_diagnostics import (
     LTX2KQuantDequantProbe,
     LTX2KQuantReferenceCompare,
     LTX2KQuantFullTensorCompare,
+    LTX2KQuantStreamingMatVec,
 )
 
 NODE_CLASS_MAPPINGS = {
@@ -29,6 +30,7 @@ NODE_CLASS_MAPPINGS = {
     "LTX2KQuantDequantProbe": LTX2KQuantDequantProbe,
     "LTX2KQuantReferenceCompare": LTX2KQuantReferenceCompare,
     "LTX2KQuantFullTensorCompare": LTX2KQuantFullTensorCompare,
+    "LTX2KQuantStreamingMatVec": LTX2KQuantStreamingMatVec,
 }
 
 NODE_DISPLAY_NAME_MAPPINGS = {
@@ -44,4 +46,5 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     "LTX2KQuantDequantProbe": "LTX-2 K-Quant Dequant Probe (Test 010)",
     "LTX2KQuantReferenceCompare": "LTX-2 K-Quant Reference Compare (Test 011)",
     "LTX2KQuantFullTensorCompare": "LTX-2 K-Quant Full-Tensor Compare (Test 012)",
+    "LTX2KQuantStreamingMatVec": "LTX-2 K-Quant Streaming MatVec (Test 013)",
 }
