@@ -303,7 +303,7 @@ class LTX2GemmaLayer24CaptureTest:
                     if not finite:
                         raise RuntimeError("Layer-24 capture contains NaN or Inf values.")
 
-                report = "\\n".join(lines)
+                report = "\n".join(lines)
                 print("\\n" + report + "\\n", flush=True)
                 return (report,)
 
