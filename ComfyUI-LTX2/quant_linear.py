@@ -534,14 +534,19 @@ def _ltx2_video_rope_numpy(input_tensor, positions):
     head_dim = inner_dim // heads
     max_pos = np.asarray((20.0, 2048.0, 2048.0), dtype=np.float32)
     theta = 10000.0
+    # Match LTX-2's generate_freq_grid_np exactly: construct the frequency
+    # grid in float64, then convert the resulting angular frequencies to FP32.
+    # The GPU implementation above uses the same grid; keeping this reference
+    # path identical avoids comparing different RoPE frequency conventions.
     exponents = np.linspace(
-        math.log(1.0, theta),
-        math.log(theta, theta),
+        np.log(1.0) / np.log(theta),
+        np.log(theta) / np.log(theta),
         inner_dim // 6,
-        dtype=np.float32,
+        dtype=np.float64,
     )
-    indices = np.power(np.float32(theta), exponents).astype(np.float32, copy=False)
-    indices = indices * np.float32(math.pi / 2.0)
+    indices = (
+        np.power(theta, exponents) * (math.pi / 2.0)
+    ).astype(np.float32, copy=False)
 
     # Upstream position layout is [batch, position_axes, tokens, range_endpoints].
     position_midpoints = positions.mean(axis=-1)
