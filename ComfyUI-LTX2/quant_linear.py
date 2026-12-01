@@ -453,7 +453,7 @@ class LTX2RealQProjectionNormCheck(LTX2GGUFInspect):
         return {"ui": {"text": [report]}, "result": (report,)}
 
 
-def _ltx2_video_rope_torch(input_tensor, positions):
+def _ltx2_video_rope_torch(input_tensor, positions, accurate_trig=False):
     """Apply the upstream LTX-2 split 3-axis video RoPE to [1, tokens, 4096]."""
     import math
     import numpy as np
@@ -496,8 +496,16 @@ def _ltx2_video_rope_torch(input_tensor, positions):
         indices * (fractional.unsqueeze(-1) * 2.0 - 1.0)
     ).transpose(-1, -2).flatten(2)
 
-    cos_freq = freqs.cos()
-    sin_freq = freqs.sin()
+    if accurate_trig:
+        # Diagnostic path: CUDA float32 sin/cos may lose range-reduction
+        # accuracy for the largest LTX-2 angular frequencies. Evaluate the
+        # same FP32 angles in FP64, then return FP32 rotation coefficients.
+        trig_freqs = freqs.to(torch.float64)
+        cos_freq = trig_freqs.cos().to(torch.float32)
+        sin_freq = trig_freqs.sin().to(torch.float32)
+    else:
+        cos_freq = freqs.cos()
+        sin_freq = freqs.sin()
     pad_size = inner_dim // 2 - cos_freq.shape[-1]
     if pad_size < 0:
         raise ValueError(f"RoPE frequency width {cos_freq.shape[-1]} exceeds {inner_dim // 2}.")
@@ -774,6 +782,12 @@ def _real_qk_rope_report(reader, sample_type):
         k_rope_numpy_same_input = _ltx2_video_rope_numpy(
             k_normed_gpu_cpu[None, ...], positions
         )
+        q_rope_cuda_fp64_trig = _ltx2_video_rope_torch(
+            q_normed_gpu.unsqueeze(0), positions_gpu, accurate_trig=True
+        ).cpu().numpy()
+        k_rope_cuda_fp64_trig = _ltx2_video_rope_torch(
+            k_normed_gpu.unsqueeze(0), positions_gpu, accurate_trig=True
+        ).cpu().numpy()
 
         # Compare Test 017 and Test 019 on the exact same real checkpoint
         # weights and input vectors. Test 019 is diagnostic only; production
@@ -809,6 +823,9 @@ def _real_qk_rope_report(reader, sample_type):
             numpy_same_input = q_rope_numpy_same_input if label == "Q" else k_rope_numpy_same_input
             cuda_cpu_rope_diff = float(np.max(np.abs(actual - cpu_torch_rope)))
             cpu_torch_numpy_diff = float(np.max(np.abs(cpu_torch_rope - numpy_same_input)))
+            cuda_fp64_trig = q_rope_cuda_fp64_trig if label == "Q" else k_rope_cuda_fp64_trig
+            cuda_fp64_numpy_diff = float(np.max(np.abs(cuda_fp64_trig - numpy_same_input)))
+            cuda_fp64_cpu_torch_diff = float(np.max(np.abs(cuda_fp64_trig - cpu_torch_rope)))
             passed = bool(np.allclose(actual, reference, rtol=1e-4, atol=1e-4))
             lines.extend([
                 f"TOKEN COUNT: {token_count} | PROJECTION: {label}",
@@ -818,6 +835,8 @@ def _real_qk_rope_report(reader, sample_type):
                 f"ROPE MAX ABS DIFFERENCE (GPU vs CPU): {rope_diff:.9g}",
                 f"ROPE CUDA vs CPU TORCH MAX ABS DIFFERENCE: {cuda_cpu_rope_diff:.9g}",
                 f"ROPE CPU TORCH vs NUMPY (SAME INPUT) MAX ABS DIFFERENCE: {cpu_torch_numpy_diff:.9g}",
+                f"ROPE CUDA FP64 TRIG vs NUMPY (SAME INPUT) MAX ABS DIFFERENCE: {cuda_fp64_numpy_diff:.9g}",
+                f"ROPE CUDA FP64 TRIG vs CPU TORCH MAX ABS DIFFERENCE: {cuda_fp64_cpu_torch_diff:.9g}",
             ])
             if label in tiled_projection_diffs:
                 lines.append(
