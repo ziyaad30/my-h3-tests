@@ -21,7 +21,7 @@ GGML_TYPES = {
     29: "IQ1_M", 30: "BF16", 31: "Q4_0_4_4", 32: "Q4_0_4_8",
     33: "Q4_0_8_8", 34: "TQ1_0", 35: "TQ2_0",
 }
-BLOCK_RE = re.compile(r"(?:^|\.)transformer_blocks\.(\\d+)\.(.+)$")
+BLOCK_RE = re.compile(r"(?:^|\.)transformer_blocks\.(\d+)\.(.+)$")
 MODULES = (
     "attn1", "attn2", "audio_attn1", "audio_attn2",
     "audio_to_video_attn", "video_to_audio_attn", "ff", "audio_ff",
