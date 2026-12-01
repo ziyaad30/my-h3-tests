@@ -103,12 +103,17 @@ def run_b8(checkpoint, video_template, audio_template, video_context, audio_cont
     audio = _initial_noise(audio_template, generator, "audio_latent", 4, 8)
 
     from comfy.utils import ProgressBar
-    progress = ProgressBar(len(sigmas) - 1)
+    total_blocks = 48
+    progress = ProgressBar(total_blocks * int(steps))
 
     for index, (sigma, sigma_next) in enumerate(zip(sigmas[:-1], sigmas[1:])):
+        def update_block_progress(block_index):
+            progress.update_absolute(index * total_blocks + (block_index + 1))
+
         video_velocity, audio_velocity, _ = run_b7(
             checkpoint, video, audio, video_context, audio_context, attention_mask,
             sigma, frame_rate, causal_temporal_positioning, quiet=True,
+            progress_callback=update_block_progress,
         )
 
         # B7 returns the transformer's raw velocity prediction, not x0.
@@ -128,7 +133,6 @@ def run_b8(checkpoint, video_template, audio_template, video_context, audio_cont
         }
         del video_velocity, audio_velocity, video_x0, audio_x0
         torch.cuda.empty_cache()
-        progress.update_absolute(index + 1)
 
     schedule_label = (
         "OFFICIAL DISTILLED 8-STEP SIGMAS"
