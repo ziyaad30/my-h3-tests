@@ -42,8 +42,11 @@ B5.0 is implemented as a one-block real-weight integration probe. It validates a
 Gate: **PASSED by user on GTX 1650** with block 10, all 72/72 tensors, 32 real projections (4 BF16, 28 Q3_K), finite video output [1,8,4096] (RMS 2.569479), finite audio output [1,8,2048] (RMS 2.184517), 2999.668 ms total and 101.3 MiB peak CUDA allocation. Actual connector contexts and 19B DiT-side caption projections were used. Hidden activations remained deterministic synthetic FP32 and timestep modulation remained zero; this is not full-model inference or generation. **Next: B5.1** replaces synthetic hidden states and zero timestep modulation with latent-derived patchified inputs and checkpoint-driven timestep/AdaLN modulation.
 
 ### B6 — All 48 transformer blocks with streamed weight offload
-**Implemented:** `LTX2FullAVForwardProbe` runs blocks 0..47 in order, loading one block wrapper at a time and clearing the CUDA cache after every block. It reuses B5.1's real latent patchification, caption projections, checkpoint timestep/AdaLN and latent-derived RoPE. The setup wrapper is released before the transformer loop. The node is named **LTX-2 Beta: Full 48-Block AV Forward (B6)**. Target-GPU execution remains pending.
-Gate: full forward completes with finite outputs and bounded VRAM use.
+**Implemented:** `LTX2FullAVForwardProbe` runs blocks 0..47 in order, loading one block wrapper at a time and clearing the CUDA cache after every block. It reuses B5.1's real latent patchification, caption projections, checkpoint timestep/AdaLN and latent-derived RoPE. The setup wrapper is released before the transformer loop. The shared streamed loop now reports a native ComfyUI progress bar, advancing once per completed block, and records per-block video/audio RMS for stability inspection.
+
+**User-run B6 execution:** all 48/48 blocks completed on the target setup in 80,218.961 ms; 1,344 real projections executed (1,176 Q3_K, 168 Q5_K), with one block resident at a time and 48 cache clears. Outputs were finite: video RMS 49.43737, audio RMS 1245.724; CUDA peak 227.5 MiB. This is execution evidence only, not a numerical-reference pass. The audio RMS is high enough that the next run must inspect the per-block RMS trace before proceeding to the sampler. B6.1 is that stability-trace rerun; output projection/unpatchification and sampler remain blocked on understanding the growth.
+
+Gate: full forward completes with finite outputs and bounded VRAM use, then per-block activation growth is reviewed before sampler work.
 
 ### B7 — Real video/audio latent path and distilled sampler
 Implement patchifier/unpatchifier, positional IDs, latent layouts, VAE integration, real encoded latent input, distilled schedule and guidance.
@@ -86,3 +89,8 @@ The user ran B5.3 on the target setup with the real video latent `[1,128,2,8,8]`
 ### B6 — Full 48-block forward implementation
 
 Added `LTX2FullAVForwardProbe`, a fixed full-range wrapper around the existing streamed latent AV forward. It executes all 48 blocks in order, with one block at a time and cache clearing every block. It consumes the same real ComfyUI latents and AV text contexts as B5.1, applies checkpoint patchify/caption projections and timestep/AdaLN, and derives RoPE from the latent positions. Target-GPU execution has not yet been supplied. The node does not include final output projections, sampler schedule, latent unpatchification or VAE decode.
+
+
+### B6.1 — Per-block activation stability trace
+
+The shared B5.1/B6 streamed loop now uses `comfy.utils.ProgressBar` and updates it after every transformer block. It also reports video and audio RMS after each block. Re-run the B6 node to capture the trace. The goal is to identify whether audio activation magnitude grows gradually or spikes at a particular block before implementing the output head and sampler.
