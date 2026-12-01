@@ -13,6 +13,7 @@ from .payload_diagnostics import (
     LTX2TensorPayloadSweep,
     LTX2KQuantDequantProbe,
     LTX2KQuantReferenceCompare,
+    LTX2KQuantFullTensorCompare,
 )
 
 NODE_CLASS_MAPPINGS = {
@@ -27,6 +28,7 @@ NODE_CLASS_MAPPINGS = {
     "LTX2TensorPayloadSweep": LTX2TensorPayloadSweep,
     "LTX2KQuantDequantProbe": LTX2KQuantDequantProbe,
     "LTX2KQuantReferenceCompare": LTX2KQuantReferenceCompare,
+    "LTX2KQuantFullTensorCompare": LTX2KQuantFullTensorCompare,
 }
 
 NODE_DISPLAY_NAME_MAPPINGS = {
@@ -41,4 +43,5 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     "LTX2TensorPayloadSweep": "LTX-2 Tensor Payload Sweep (Test 009)",
     "LTX2KQuantDequantProbe": "LTX-2 K-Quant Dequant Probe (Test 010)",
     "LTX2KQuantReferenceCompare": "LTX-2 K-Quant Reference Compare (Test 011)",
+    "LTX2KQuantFullTensorCompare": "LTX-2 K-Quant Full-Tensor Compare (Test 012)",
 }
