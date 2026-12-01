@@ -21,34 +21,39 @@ Diagnostic implementation does not equal full-model validation.
 
 ## Production milestones
 
-### B0 — Clean package and checkpoint config
-Create isolated package, model config, explicit tensor-name/shape/quant validation and import checks.
+### B0 — GGUF text encoder and llama-cpp-python integration
+Implement the first usable production component around the LTX-compatible Gemma GGUF, using the user's existing low-level llama-cpp-python integration and custom layer-output support. Validate tokenizer/BOS handling, decoder execution, extraction of all required layer outputs, and deterministic output shapes.
+The LTX text path is not a final-layer-only embedding: it uses multi-layer Gemma features, LTX-trained projection weights, and separate video/audio embedding connectors. Verify the exact projection and connector tensors/assets required by this distilled checkpoint before implementing or assuming their source.
+**Gate:** prompt text → GGUF Gemma through llama-cpp-python → validated video and audio conditioning tensors with the expected dimensions and finite values.
+
+### B1 — Conditioning interface and ComfyUI node
+Expose the validated encoder through a small ComfyUI node, with prompt token lengths/masks and separate video/audio contexts preserved exactly. No diffusion transformer work is allowed to depend on placeholder or guessed conditioning.
+**Gate:** repeatable prompt encoding and conditioning output accepted by a reference shape/value test.
+
+### B2 — Clean package and checkpoint config
+Create isolated package configuration, exact target checkpoint tensor-name/shape/quant validation and import checks.
 **Gate:** clean ComfyUI import and exact checkpoint manifest validation.
 
-### B1 — GGUF loader and linear backend
+### B3 — GGUF loader and linear backend
 Reuse proven reader/kernels only after source inspection. Support actual tensor types, bias handling and CUDA execution; no silent CPU fallback.
 **Gate:** selected block weights load and projections match accepted CUDA reference tolerances.
 
-### B2 — Complete AV transformer block
-Implement official ComfyUI LTXAV semantics using exact tensor map: video/audio self-attention, both text cross-attention paths, both AV exchange paths, AdaLN/gates/residuals, both FFNs, masks and RoPE.
+### B4 — Complete AV transformer block
+Implement official ComfyUI LTXAV semantics using the exact tensor map: video/audio self-attention, both text cross-attention paths, both AV exchange paths, AdaLN/gates/residuals, both FFNs, masks and RoPE.
 Begin with synthetic activations and real GGUF weights.
 **Gate:** exact stage order and shapes; all required weights present; stage comparisons pass.
 
-### B3 — All 48 transformer blocks
-Block-specific weights, sequence handling and memory-aware execution after correctness.
-**Gate:** full forward completes with finite, reproducible outputs.
+### B5 — All 48 transformer blocks with streamed weight offload
+Execute blocks in configurable groups, keeping only the active group of weights resident on CUDA where possible. Preserve video/audio activations across groups; offload completed weights deterministically. Add VRAM budgeting and transfer/execution reporting after correctness is established.
+**Gate:** full forward completes with finite, reproducible outputs and bounded VRAM use.
 
-### B4 — Real video/audio latent path
-Patchifier/unpatchifier, positional IDs, latent layouts, VAE integration and real encoded latent input.
-**Gate:** real latent and supplied conditioning traverse the model and decode.
+### B6 — Real video/audio latent path and distilled sampler
+Implement patchifier/unpatchifier, positional IDs, latent layouts, VAE integration, real encoded latent input, distilled schedule and guidance.
+**Gate:** real latents and validated text conditioning traverse the model and decode.
 
-### B5 — Distilled sampler and conditioning
-Implement the correct distilled schedule, guidance, masks/chunking and conditioning. Integrate text encoder after core transformer path.
-**Gate:** prompt-to-video generation works.
-
-### B6 — Beta hardening
+### B7 — Beta hardening
 ComfyUI UX, validation, caching, RAM/VRAM handling, profiling and regression tests for each claimed quantization.
-**Gate:** clean install, model load, generation, decode and repeat-run regression pass.
+**Gate:** clean install, model load, prompt encoding, generation, decode and repeat-run regression pass.
 
 ## Rules
 1. Do not substitute the dev checkpoint or another LTX version.
