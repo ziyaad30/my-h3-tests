@@ -55,7 +55,8 @@ def _final_stream(weights, hidden, prefix, table_name, projection_name, width, t
 
 
 def run_b7(checkpoint, video_latent, audio_latent, video_context, audio_context,
-           attention_mask, timestep, frame_rate, causal_temporal_positioning, quiet=False):
+           attention_mask, timestep, frame_rate, causal_temporal_positioning, quiet=False,
+           progress_callback=None):
     from .av_latent_probe import run_b51
 
     outputs = {}
@@ -79,9 +80,6 @@ def run_b7(checkpoint, video_latent, audio_latent, video_context, audio_context,
             )
         stage_times["audio_ms"] = (time.perf_counter() - started) * 1000.0
 
-        from comfy.utils import ProgressBar
-        progress = ProgressBar(2)
-        progress.update_absolute(1)
         video_samples = video_input["samples"]
         audio_samples = audio_input["samples"]
         if video_tokens.shape[1] != video_samples.shape[2] * video_samples.shape[3] * video_samples.shape[4]:
@@ -99,7 +97,6 @@ def run_b7(checkpoint, video_latent, audio_latent, video_context, audio_context,
         audio_velocity = audio_patchifier.unpatchify(
             audio_tokens, channels=AUDIO_CHANNELS, freq=AUDIO_FREQ
         )
-        progress.update_absolute(2)
 
         if tuple(video_velocity.shape) != tuple(video_samples.shape):
             raise ValueError(
@@ -121,6 +118,7 @@ def run_b7(checkpoint, video_latent, audio_latent, video_context, audio_context,
         checkpoint, video_latent, audio_latent, video_context, audio_context,
         attention_mask, 0, 48, 1, timestep, frame_rate,
         causal_temporal_positioning, final_output_callback=finish,
+        progress_callback=progress_callback,
     )
     report = "\n".join([
         "TEST B7 | final AV output projections + latent unpatchification",
