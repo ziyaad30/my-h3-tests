@@ -1,4 +1,4 @@
-"""B4.2 automatic F32/BF16 dense projection validation for one selected GGUF."""
+"""B4.2.2 automatic dense projection validation for formats present in one GGUF."""
 from __future__ import annotations
 
 import os
@@ -214,31 +214,38 @@ class LTX2DenseProjectionProbe:
         f32, f32_scan = _choose_dense_weight(reader, 0)
         bf16, bf16_scan = _choose_dense_weight(reader, 30)
 
-        if f32 is None or bf16 is None:
+        # F32 is optional: this distilled checkpoint may contain no eligible F32
+        # matrices. Validate each dense format that actually has a candidate.
+        selected = []
+        if f32 is not None:
+            selected.append((f32, 0))
+        if bf16 is not None:
+            selected.append((bf16, 30))
+
+        if not selected:
             lines = [
-                "TEST B4.2 | automatic dense tensor discovery",
+                "TEST B4.2.2 | automatic dense tensor discovery",
                 f"CHECKPOINT: {os.path.basename(path)}",
                 f"F32 eligible matrices <=64 MiB: {f32_scan['eligible']} "
                 f"| larger matrices skipped: {f32_scan['oversize']}",
                 f"BF16 eligible matrices <=64 MiB: {bf16_scan['eligible']} "
                 f"| larger matrices skipped: {bf16_scan['oversize']}",
-                "RESULT: CANNOT RUN | this checkpoint does not contain both required "
-                "eligible rank-2 .weight tensors.",
+                "RESULT: CANNOT RUN | no eligible F32 or BF16 rank-2 .weight "
+                "tensor was found.",
             ]
-            raise RuntimeError("\n".join(lines))
+            raise RuntimeError("\\n".join(lines))
 
-        results = [
-            _run_projection(reader, f32, 0),
-            _run_projection(reader, bf16, 30),
-        ]
+        results = [_run_projection(reader, item, kind) for item, kind in selected]
         lines = [
-            "TEST B4.2 | automatic F32 + BF16 dense CUDA projection test",
+            "TEST B4.2.2 | automatic available-format dense CUDA projection test",
             f"CHECKPOINT: {os.path.basename(path)}",
             "TENSOR SELECTION: automatic; largest eligible matrix per dtype, "
             "preferring a matching bias when available",
             f"DISCOVERY: F32={f32_scan['eligible']} eligible | "
             f"BF16={bf16_scan['eligible']} eligible | max matrix payload=64 MiB",
-            "INPUT: four deterministic float32 token vectors per projection",
+            "FORMAT POLICY: test each available dense format; an absent format is "
+            "reported as NOT PRESENT, not treated as a failure",
+            "INPUT: four deterministic float32 token vectors per selected projection",
             "REFERENCE: independent CPU GGUF payload decode + NumPy matrix multiply",
         ]
         for result in results:
@@ -252,14 +259,20 @@ class LTX2DenseProjectionProbe:
                 f"TOLERANCE: rtol={result['rtol']}, atol={result['atol']}",
                 f"REFERENCE: {'PASS' if result['passed'] else 'FAIL'}",
             ])
+        if f32 is None:
+            lines.append("F32 PROJECTION: NOT PRESENT in this checkpoint's eligible "
+                         "rank-2 weight tensors; no F32 execution is claimed.")
+        if bf16 is None:
+            lines.append("BF16 PROJECTION: NOT PRESENT in this checkpoint's eligible "
+                         "rank-2 weight tensors; no BF16 execution is claimed.")
         passed = all(item["passed"] for item in results)
         lines.extend([
             f"OVERALL: {'PASS' if passed else 'FAIL'}",
-            "SCOPE: two individual dense linear projections; no transformer block "
-            "or generation inference.",
+            f"SCOPE: {len(results)} individual dense linear projection(s); "
+            "no transformer block or generation inference.",
         ])
         report = "\n".join(lines)
         if not passed:
             raise RuntimeError(report)
-        print("[LTX-2 BETA B4.2.1] Automatic F32 + BF16 dense projection checks passed")
+        print("[LTX-2 BETA B4.2.2] Available dense projection checks passed")
         return {"ui": {"text": [report]}, "result": (report,)}
