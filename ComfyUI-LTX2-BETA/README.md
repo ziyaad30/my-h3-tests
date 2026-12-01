@@ -14,7 +14,7 @@ The prompt node outputs projected [1, tokens, 3840] features and a dedicated att
 ## Runtime requirements
 
 - ComfyUI Python environment with PyTorch CUDA and safetensors.
-- Custom llama-cpp-python wheel containing llama_get_gemma3_layer_outputs, installed into the same Python environment that runs ComfyUI.
+- Custom llama-cpp-python wheel containing llama_get_gemma3_layer_outputs. Set the loader's llama_wheel_path field to the extracted isolated package directory if it is not installed into the ComfyUI environment.
 - Target Gemma3 GGUF and ltx-2-19b-embeddings_connector_distill_bf16.safetensors.
 
 The aggregate matrix is streamed in configurable row chunks and is not fully copied to VRAM. CUDA is required; this implementation intentionally has no CPU fallback.
