@@ -502,6 +502,157 @@ def _kquant_full_tensor_compare_report(reader, sample_type, chunk_blocks=256):
     return "\\n".join(lines)
 
 
+def _kquant_streaming_matvec_report(reader, sample_type, chunk_blocks=256):
+    """Compare chunk-streamed local-decode matvec with full gguf-py reference matvec."""
+    import numpy as np
+    try:
+        from gguf.quants import Q3_K, Q5_K
+    except Exception as exc:
+        raise RuntimeError(
+            "Test 013 requires the independent gguf-py package (gguf.quants). "
+            "It was not importable in this ComfyUI Python environment: "
+            f"{type(exc).__name__}: {exc}"
+        ) from exc
+
+    choices = {
+        "Q3_K": (11, 110, _dequantize_q3k_block, Q3_K),
+        "Q5_K": (13, 176, _dequantize_q5k_block, Q5_K),
+    }
+    wanted_type, block_bytes, local_decoder, reference_decoder = choices[sample_type]
+    suffix = "attn1.to_q.weight"
+    candidates = [
+        item for item in reader.tensors
+        if (item[0] == suffix or item[0].endswith("." + suffix))
+        and item[2] == wanted_type
+    ]
+    if not candidates:
+        raise ValueError(f"No {sample_type} tensor found matching {suffix}")
+    name, dims, ggml_type, relative_offset = candidates[0]
+
+    # GGUF stores dimensions in file order; Linear weights are [out_features, in_features].
+    if len(dims) != 2:
+        raise ValueError(f"Expected a 2D projection matrix, got dimensions {list(dims)}")
+    columns, rows = int(dims[0]), int(dims[1])
+    if columns % 256:
+        raise ValueError(f"Input width {columns} is not divisible by 256")
+    blocks_per_row = columns // 256
+    total_blocks = rows * blocks_per_row
+    if chunk_blocks < blocks_per_row or chunk_blocks % blocks_per_row:
+        raise ValueError(
+            f"Chunk size must be a multiple of {blocks_per_row} blocks "
+            "so chunks end on matrix-row boundaries"
+        )
+
+    payload_size = reader.tensor_nbytes(dims, ggml_type)
+    absolute_offset = reader.data_offset + int(relative_offset)
+    if absolute_offset < reader.data_offset or absolute_offset + payload_size > reader.file_size:
+        raise ValueError(f"Tensor payload range is outside the GGUF file: {name}")
+    if payload_size != total_blocks * block_bytes:
+        raise ValueError(
+            f"Payload size mismatch: {payload_size} != {total_blocks} * {block_bytes}"
+        )
+
+    # Deterministic non-constant input vector; repeatable across runs and formats.
+    indices = np.arange(columns, dtype=np.float32)
+    input_vector = np.sin(indices * np.float32(0.013)) + np.cos(
+        indices * np.float32(0.007)
+    )
+    local_output = np.empty(rows, dtype=np.float32)
+    chunk_rows = chunk_blocks // blocks_per_row
+
+    with open(reader.path, "rb") as f:
+        for first_block in range(0, total_blocks, chunk_blocks):
+            count = min(chunk_blocks, total_blocks - first_block)
+            if count % blocks_per_row:
+                raise ValueError("Final chunk does not end on a complete matrix row")
+            f.seek(absolute_offset + first_block * block_bytes)
+            encoded = f.read(count * block_bytes)
+            if len(encoded) != count * block_bytes:
+                raise ValueError(
+                    f"Short tensor read at block {first_block}: "
+                    f"expected {count * block_bytes}, got {len(encoded)}"
+                )
+            local_values = np.concatenate([
+                local_decoder(encoded[i * block_bytes:(i + 1) * block_bytes])
+                for i in range(count)
+            ]).astype(np.float32, copy=False)
+            matrix_chunk = local_values.reshape(-1, columns)
+            first_row = first_block // blocks_per_row
+            row_count = matrix_chunk.shape[0]
+            local_output[first_row:first_row + row_count] = matrix_chunk @ input_vector
+
+    # Independent reference: decode the entire encoded matrix with gguf-py,
+    # then perform one reference matrix-vector product.
+    with open(reader.path, "rb") as f:
+        f.seek(absolute_offset)
+        encoded_tensor = f.read(payload_size)
+    if len(encoded_tensor) != payload_size:
+        raise ValueError(
+            f"Short full-tensor reference read: expected {payload_size}, got {len(encoded_tensor)}"
+        )
+    reference_input = np.frombuffer(encoded_tensor, dtype=np.uint8).reshape(
+        total_blocks, block_bytes
+    )
+    reference_values = reference_decoder.dequantize_blocks(
+        reference_input
+    ).reshape(rows, columns).astype(np.float32, copy=False)
+    reference_output = reference_values @ input_vector
+
+    if not np.isfinite(local_output).all() or not np.isfinite(reference_output).all():
+        raise ValueError("Matrix-vector output contains NaN or infinity")
+    delta = np.abs(local_output - reference_output)
+    max_abs = float(delta.max())
+    mismatch_count = int(np.count_nonzero(local_output != reference_output))
+    passed = bool(np.allclose(local_output, reference_output, rtol=1e-5, atol=1e-5))
+
+    lines = [
+        f"FILE: {os.path.basename(reader.path)}",
+        f"TEST 013 | {sample_type} streamed matrix-vector reference comparison",
+        "REFERENCE: full-matrix gguf-py dequantization followed by NumPy matrix-vector product",
+        f"TENSOR: {name}",
+        f"GGUF DIMENSIONS: {list(dims)}",
+        f"LOGICAL MATRIX: {rows} output rows x {columns} input columns",
+        f"QUANTIZATION BLOCKS: {total_blocks}",
+        f"STREAM CHUNK: {chunk_blocks} blocks ({chunk_rows} matrix rows)",
+        f"INPUT VECTOR: deterministic sin/cos vector, {input_vector.size} values",
+        f"OUTPUT VALUES: {local_output.size}",
+        f"MAX ABSOLUTE OUTPUT DIFFERENCE: {max_abs:.9g}",
+        f"NON-IDENTICAL OUTPUT VALUES: {mismatch_count}/{rows}",
+        "COMPARISON: " + ("PASS" if passed else "FAIL"),
+        "",
+        "VALIDATION SCOPE:",
+        "  Compares a row-aligned, chunk-streamed local Q3_K/Q5_K decode and",
+        "  matrix-vector product against an independently gguf-py-decoded full",
+        "  matrix and reference matrix-vector product. This is CPU/NumPy validation;",
+        "  it does not validate a custom GPU kernel or transformer execution.",
+    ]
+    if not passed:
+        raise ValueError("\\n".join(lines))
+    return "\\n".join(lines)
+
+
+class LTX2KQuantStreamingMatVec(LTX2GGUFInspect):
+    RETURN_NAMES = ("kquant_streaming_matvec",)
+    FUNCTION = "compare_kquant_streaming_matvec"
+    CATEGORY = "LTX-2/Diagnostics"
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        base = super().INPUT_TYPES()
+        base["required"]["sample_type"] = (["Q3_K", "Q5_K"],)
+        return base
+
+    def compare_kquant_streaming_matvec(self, checkpoint, sample_type):
+        if checkpoint.startswith("<no .gguf"):
+            raise FileNotFoundError(
+                "No .gguf files were found in ComfyUI's diffusion-model folders."
+            )
+        reader = GGUFReader(_resolve_diffusion_gguf(checkpoint))
+        report = _kquant_streaming_matvec_report(reader, sample_type)
+        print(f"[LTX-2 TEST 013] {sample_type} streamed matrix-vector comparison completed")
+        return {"ui": {"text": [report]}, "result": (report,)}
+
+
 class LTX2KQuantFullTensorCompare(LTX2GGUFInspect):
     RETURN_NAMES = ("kquant_full_tensor_comparison",)
     FUNCTION = "compare_kquant_full_tensor"
