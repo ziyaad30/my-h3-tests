@@ -47,3 +47,8 @@ The beta package now includes the production packed Q3_K/Q5_K linear backend and
 ## B4.1 — Paired Q3_K and Q5_K projection validation
 
 Run **LTX-2 Beta: Paired Q3_K + Q5_K Projection Test (B4.1)** against the distilled checkpoint. It validates the already-passed block-10 Q3_K attention Q projection and a real block-0 Q5_K attention Q projection, each with four deterministic token vectors and an independent CPU reference. Both must pass at rtol=1e-4 / atol=1e-4 before moving on to mixed-precision tensor loading and full block assembly. This remains two isolated linear projections, not a transformer block.
+
+
+## B4.2 — F32 and BF16 dense projection validation
+
+The GGUF reader now supports complete, bounds-checked payload reads for F32 and BF16 tensors. The dense linear path preserves native checkpoint dtype on CUDA and supports an optional matching bias vector. Run **LTX-2 Beta: F32 + BF16 Dense Projection Test (B4.2)** and select one eligible F32 matrix and one eligible BF16 matrix from the dropdowns. The node limits choices to rank-2 `.weight` tensors of at most 64 MiB, compares four deterministic CUDA token vectors against independently decoded CPU references, and automatically includes a same-prefix `.bias` when its shape and dtype are valid. BF16 comparison uses a 2e-2 tolerance to account for native BF16 arithmetic. This remains two individual linear projections, not a transformer block.

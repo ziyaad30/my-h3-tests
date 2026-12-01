@@ -57,7 +57,6 @@ class GGUFReader:
             count = self._unpack(f, "<Q")
             if count > 2_000_000:
                 raise ValueError("GGUF metadata array is unreasonably large")
-            # Keep only short arrays; still consume every value in the file.
             values = []
             keep = count <= 64
             for _ in range(count):
@@ -78,16 +77,13 @@ class GGUFReader:
             metadata_count = self._unpack(f, "<Q")
             if tensor_count > 2_000_000 or metadata_count > 100_000:
                 raise ValueError("GGUF header counts exceed safety limits")
-
             for _ in range(metadata_count):
                 key = self._string(f)
                 kind = self._unpack(f, "<I")
                 self.metadata[key] = self._meta_value(f, kind)
-
             self.alignment = int(self.metadata.get("general.alignment", 32))
             if self.alignment <= 0:
                 raise ValueError("Invalid GGUF alignment")
-
             for _ in range(tensor_count):
                 name = self._string(f)
                 n_dims = self._unpack(f, "<I")
@@ -97,7 +93,6 @@ class GGUFReader:
                 ggml_type = self._unpack(f, "<I")
                 offset = self._unpack(f, "<Q")
                 self.tensors.append((name, dims, ggml_type, offset))
-
             self.data_offset = ((f.tell() + self.alignment - 1) // self.alignment) * self.alignment
 
     def tensor_nbytes(self, dims, ggml_type):
@@ -106,11 +101,8 @@ class GGUFReader:
         for dim in dims:
             elements *= int(dim)
         layouts = {
-            0: (1, 4),    # F32
-            1: (1, 2),    # F16
-            30: (1, 2),   # BF16
-            11: (256, 110),  # Q3_K
-            13: (256, 176),  # Q5_K
+            0: (1, 4), 1: (1, 2), 30: (1, 2),
+            11: (256, 110), 13: (256, 176),
         }
         if ggml_type not in layouts:
             raise ValueError(
@@ -125,8 +117,8 @@ class GGUFReader:
             )
         return (elements // block_elements) * block_bytes
 
-    def read_tensor_sample(self, tensor_name, max_bytes=32):
-        """Read a bounded prefix of one tensor payload; never dequantizes weights."""
+    def read_tensor_payload(self, tensor_name):
+        """Read one complete supported tensor payload after validating its file range."""
         matches = [item for item in self.tensors if item[0] == tensor_name]
         if len(matches) != 1:
             raise KeyError(f"Expected one tensor named {tensor_name!r}; found {len(matches)}")
@@ -135,21 +127,24 @@ class GGUFReader:
         absolute_offset = self.data_offset + int(relative_offset)
         if absolute_offset < self.data_offset or absolute_offset + payload_size > self.file_size:
             raise ValueError(f"Tensor payload range is outside the GGUF file: {name}")
-        count = min(max(0, int(max_bytes)), payload_size)
         with open(self.path, "rb") as f:
             f.seek(absolute_offset)
-            data = f.read(count)
-        if len(data) != count:
-            raise ValueError(f"Short read while sampling tensor payload: {name}")
+            data = f.read(payload_size)
+        if len(data) != payload_size:
+            raise IOError(f"Short payload read for tensor: {name}")
         return {
-            "name": name,
-            "dims": dims,
-            "ggml_type": ggml_type,
-            "relative_offset": int(relative_offset),
-            "absolute_offset": absolute_offset,
-            "payload_size": payload_size,
-            "sample": data,
+            "name": name, "dims": tuple(dims), "ggml_type": ggml_type,
+            "relative_offset": int(relative_offset), "absolute_offset": absolute_offset,
+            "payload_size": payload_size, "data": data,
         }
+
+    def read_tensor_sample(self, tensor_name, max_bytes=32):
+        """Read a bounded prefix of one tensor payload; never dequantizes weights."""
+        item = self.read_tensor_payload(tensor_name)
+        count = min(max(0, int(max_bytes)), item["payload_size"])
+        item["sample"] = item["data"][:count]
+        del item["data"]
+        return item
 
     def report(self, max_tensors=12):
         counts = Counter(GGML_TYPES.get(t[2], f"TYPE_{t[2]}") for t in self.tensors)
