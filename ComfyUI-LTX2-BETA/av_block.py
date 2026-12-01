@@ -157,23 +157,27 @@ class GGUFBlockWeights:
     def _linear_by_name(self, name, bias_name, kind, x, in_features, out_features):
         if x.device.type != "cuda" or x.dtype != torch.float32:
             raise TypeError(f"{name}: input must be CUDA float32")
+        if x.ndim < 2 or x.shape[-1] != in_features:
+            raise ValueError(f"{name}: expected [...,{in_features}] input, got {tuple(x.shape)}")
+        leading_shape = tuple(x.shape[:-1])
+        flat = x.reshape(-1, in_features).contiguous()
         if kind in (11, 13):
             layer = LTX2PackedKQuantLinear.from_gguf(self.reader, name, device="cuda")
             bias_values, bias_dims, _ = _dense_array(self.reader, bias_name)
             if tuple(bias_dims) != (out_features,):
                 raise ValueError(f"{bias_name}: expected [{out_features}], got {list(bias_dims)}")
-            result = layer(x.contiguous(), bias_values.to(device="cuda", dtype=torch.float32))
+            result = layer(flat, bias_values.to(device="cuda", dtype=torch.float32))
             quant_name = GGML_TYPES[kind]
         else:
             layer = LTX2DenseLinear.from_gguf(
                 self.reader, name, bias_name=bias_name, device="cuda"
             )
-            result = layer(x.contiguous()).float()
+            result = layer(flat).float()
             quant_name = GGML_TYPES[kind]
         self.quant_counts[quant_name] = self.quant_counts.get(quant_name, 0) + 1
         self.linear_count += 1
-        del layer
-        return result
+        del layer, flat
+        return result.reshape(*leading_shape, out_features)
 
     def vector(self, suffix, width):
         name = self._name(suffix)
