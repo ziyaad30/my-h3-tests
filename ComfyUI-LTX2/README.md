@@ -128,3 +128,9 @@ Adds **LTX-2 Fused K-Quant Triton MatVec (Test 016)**. Select Q3_K or Q5_K. The 
 The reference path independently decodes row-aligned chunks with the installed `gguf-py` decoder and computes the matrix-vector product with NumPy on the CPU. The output vectors are compared with `rtol=1e-4` and `atol=1e-4`. CUDA and `gguf-py` are required; there is no CPU fallback for the fused kernel. This test does not execute a transformer block or run model inference.
 
 Run both **Q3_K** and **Q5_K** separately from **LTX-2/Diagnostics**. Test 016 is the first packed-weight Triton matvec test; it must pass both formats before this kernel is treated as validated.
+
+### Test 017 — Fused Triton Q3_K/Q5_K Batched Linear
+
+Adds **LTX-2 Fused K-Quant Triton Batched Linear (Test 017)**. It applies the selected packed Q3_K or Q5_K projection to four distinct input vectors in a single two-dimensional Triton launch. The kernel decodes the packed weights on the GPU and writes a four-row output matrix; it does not allocate a decoded FP32 weight matrix on the GPU.
+
+The reference independently decodes row-aligned weight chunks with `gguf-py` and computes the four-vector matrix product with NumPy on the CPU. Results are compared with `rtol=1e-4` and `atol=1e-4`. Run Q3_K and Q5_K separately. This validates a batched quantized linear operation only; it does not yet validate transformer block execution, performance, or model inference.
