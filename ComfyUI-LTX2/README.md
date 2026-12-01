@@ -172,3 +172,12 @@ Adds **LTX-2 Real Q Projection + RMSNorm Check (Test 022)**. Unlike Test 021's s
 The test applies the reusable quantized linear layer, adds the checkpoint bias, and applies the checkpoint's full-width Q RMSNorm (4096 learned values) with epsilon 1e-6. The upstream LTX-2 implementation constructs this as `RMSNorm(inner_dim)` before the attention backend reshapes Q into 32 heads × 128 dimensions; it is not a separate 128-value RMSNorm per head. The reference independently decodes the packed projection with `gguf-py` and performs the projection, bias addition, and full-width RMSNorm with NumPy on CPU. It checks 1-token and 4-token dispatch paths.
 
 This is a real checkpoint projection plus normalization test. It does not yet apply RoPE or execute attention.
+
+
+### Test 023 — Real Q/K Projection, RMSNorm, and Video RoPE
+
+Adds **LTX-2 Real Q/K + RMSNorm + RoPE Check (Test 023)**. It reads the selected checkpoint block's actual Q and K Q3_K/Q5_K projection matrices, projection biases, and full-width Q/K RMSNorm vectors. Both projections use the reusable packed CUDA linear layer.
+
+After projection and RMSNorm, the test applies LTX-2 split 3-axis video RoPE with theta 10000, max-position grid [20, 2048, 2048], and midpoint handling for position ranges. The test uses explicit synthetic temporal/height/width position ranges; it does not claim to validate positions produced by the full video patchification pipeline.
+
+For 1-token and 4-token inputs, Q and K outputs are compared against an independent NumPy reference that separately decodes the packed checkpoint matrices with gguf-py and computes projection, bias, RMSNorm, frequency construction, and RoPE. This validates the Q/K projection-to-RoPE path, not attention scores, softmax, V projection, output projection, masking, or a full transformer block. Run both Q3_K and Q5_K.
