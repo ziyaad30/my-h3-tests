@@ -99,3 +99,8 @@ The shared B5.1/B6 streamed loop now uses `comfy.utils.ProgressBar` and updates 
 ### B6.1 — Audio activation sub-stage trace
 
 The B6 trace showed audio RMS rising sharply between blocks 3 and 4 and remaining above 1,200 for much of the stack. The streamed block now records audio RMS after audio self-attention, audio text cross-attention, video-to-audio cross-attention, and audio FFN, while retaining the per-block progress bar. It also prints the exact GGUF FFN projection and output tensor dimensions. This is an instrumentation-only update: no model math has been changed. Re-run B6 to identify the first sub-stage responsible before modifying FFN or attention behavior.
+
+
+### B6.2 — FFN activation and gated-residual instrumentation
+
+The streamed AV block now records the audio FFN input, post-AdaLN input, first projection, tanh-GELU output, second projection, learned gate, gated update and residual output for blocks 4 and 5. It also records the corresponding video FFN stages for blocks 45–47, where the video stream's final RMS increase was observed. The diagnostic does not change model mathematics. The native ComfyUI progress bar remains active and advances per completed transformer block. Re-run B6 to determine whether the growth originates in the FFN projections, activation, gate or residual accumulation. No sampler or output head is claimed by this instrumentation update.
