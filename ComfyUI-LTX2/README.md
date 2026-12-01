@@ -71,3 +71,10 @@ Adds **LTX-2 Checkpoint Parameter Audit (Test 007)**. This inventories the actua
 Adds **LTX-2 Tensor Payload Probe (Test 008)**. This is the first test that reads bytes from the GGUF tensor data section. It calculates the aligned data-section offset and encoded payload sizes for F32, BF16, Q3_K, and Q5_K, then reads at most 32 bytes from one representative tensor. F32/BF16 samples are decoded for display; Q3_K/Q5_K samples remain raw bytes. It does not allocate full weight tensors, dequantize K-quants, or run inference.
 
 Run each sample type separately from **LTX-2/Diagnostics**. The first recommended check is **F32 norm**, followed by **Q3_K attention projection** and **Q5_K attention projection**.
+
+
+## Ninth milestone: Test 009
+
+Adds **LTX-2 Tensor Payload Sweep (Test 009)**. One node execution performs bounded 32-byte reads from representative F32, BF16, Q3_K, and Q5_K tensors. It reports each tensor's dimensions, type, relative and absolute offsets, calculated payload size, sample bytes, and decoded scalar values for F32/BF16. The report gives a combined pass/fail count. It does not dequantize K-quants, allocate full weight tensors, or run inference.
+
+Run **LTX-2 Tensor Payload Sweep (Test 009)** once from **LTX-2/Diagnostics**. This replaces the need to select and run the four Test008 sample types individually.
