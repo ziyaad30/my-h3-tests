@@ -35,7 +35,7 @@ def _real_video_block_long_sequence_report(reader, sample_type, positions_overri
         raise RuntimeError("Test 046 requires CUDA; CPU fallback is disabled.")
     positions_override = np.asarray(positions_override, dtype=np.float32)
     if (positions_override.ndim != 4 or positions_override.shape[:2] != (1, 3)
-            or positions_override.shape[3] != 2 or positions_override.shape[2] < 32):
+            or positions_override.shape[3] != 2 or positions_override.shape[2] < 256):
         raise ValueError("Test 046 requires explicit positions shaped [1,3,T,2] with at least 256 tokens.")
     decoder_map = {"Q3_K": Q3_K, "Q5_K": Q5_K}
     if sample_type not in decoder_map:
