@@ -870,3 +870,97 @@ class LTX2KQuantReferenceCompare(LTX2GGUFInspect):
         return {"ui": {"text": [report]}, "result": (report,)}
 
 
+
+
+
+def _triton_cuda_capability_report(reader):
+    """Verify that Triton can compile and execute a small kernel on the active CUDA GPU."""
+    try:
+        import torch
+    except Exception as exc:
+        raise RuntimeError(
+            "Test 015 requires PyTorch in the ComfyUI Python environment: "
+            f"{type(exc).__name__}: {exc}"
+        ) from exc
+    if not torch.cuda.is_available():
+        raise RuntimeError("Test 015 requires CUDA; CPU fallback is disabled.")
+
+    try:
+        import triton
+        import triton.language as tl
+    except Exception as exc:
+        raise RuntimeError(
+            "Test 015 requires Triton in the ComfyUI Python environment: "
+            f"{type(exc).__name__}: {exc}"
+        ) from exc
+
+    @triton.jit
+    def _ltx2_triton_smoke_kernel(x_ptr, y_ptr, n_elements: tl.constexpr,
+                                  block_size: tl.constexpr):
+        offsets = tl.program_id(0) * block_size + tl.arange(0, block_size)
+        mask = offsets < n_elements
+        values = tl.load(x_ptr + offsets, mask=mask, other=0.0)
+        tl.store(y_ptr + offsets, values * 2.0 + 1.0, mask=mask)
+
+    device = torch.device("cuda")
+    properties = torch.cuda.get_device_properties(device)
+    capability = torch.cuda.get_device_capability(device)
+    gpu_name = torch.cuda.get_device_name(device)
+    count = 4096
+    input_tensor = torch.arange(count, device=device, dtype=torch.float32)
+    output_tensor = torch.empty_like(input_tensor)
+
+    try:
+        _ltx2_triton_smoke_kernel[(triton.cdiv(count, 256),)](
+            input_tensor, output_tensor, count, 256
+        )
+        torch.cuda.synchronize(device)
+    except Exception as exc:
+        raise RuntimeError(
+            "Triton imported successfully but failed to compile or launch its CUDA "
+            f"smoke kernel on {gpu_name} (compute capability {capability[0]}.{capability[1]}): "
+            f"{type(exc).__name__}: {exc}"
+        ) from exc
+
+    expected = input_tensor * 2.0 + 1.0
+    mismatch_count = int(torch.count_nonzero(output_tensor != expected).item())
+    if mismatch_count:
+        raise ValueError(
+            f"Triton smoke kernel produced {mismatch_count}/{count} incorrect values"
+        )
+
+    return "\\n".join([
+        f"FILE: {os.path.basename(reader.path)}",
+        "TEST 015 | Triton CUDA kernel capability",
+        f"CUDA DEVICE: {gpu_name}",
+        f"COMPUTE CAPABILITY: {capability[0]}.{capability[1]}",
+        f"DEVICE MEMORY: {properties.total_memory} bytes",
+        f"PYTORCH VERSION: {torch.__version__}",
+        f"TRITON VERSION: {triton.__version__}",
+        f"TEST ELEMENTS: {count}",
+        "KERNEL: y = (x * 2) + 1",
+        f"NON-IDENTICAL OUTPUT VALUES: {mismatch_count}/{count}",
+        "CUDA KERNEL COMPILE/LAUNCH: PASS",
+        "RESULT: PASS",
+        "",
+        "VALIDATION SCOPE:",
+        "  Confirms Triton can compile and execute a CUDA kernel on this device.",
+        "  This is a runtime capability check only; it does not yet test packed",
+        "  Q3_K/Q5_K decoding, fused matrix-vector multiplication, or inference.",
+    ])
+
+
+class LTX2TritonCUDACapability(LTX2GGUFInspect):
+    RETURN_NAMES = ("triton_cuda_capability",)
+    FUNCTION = "probe_triton_cuda_capability"
+    CATEGORY = "LTX-2/Diagnostics"
+
+    def probe_triton_cuda_capability(self, checkpoint):
+        if checkpoint.startswith("<no .gguf"):
+            raise FileNotFoundError(
+                "No .gguf files were found in ComfyUI's diffusion-model folders."
+            )
+        reader = GGUFReader(_resolve_diffusion_gguf(checkpoint))
+        report = _triton_cuda_capability_report(reader)
+        print("[LTX-2 TEST 015] Triton CUDA kernel capability check passed")
+        return {"ui": {"text": [report]}, "result": (report,)}
