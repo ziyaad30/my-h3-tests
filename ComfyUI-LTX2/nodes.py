@@ -1058,6 +1058,97 @@ class LTX2KQuantDequantProbe(LTX2GGUFInspect):
         return {"ui": {"text": [report]}, "result": (report,)}
 
 
+def _kquant_reference_compare_report(reader, sample_type):
+    """Compare the local block decoder against the separately installed gguf-py decoder."""
+    import numpy as np
+    try:
+        from gguf.quants import Q3_K, Q5_K
+    except Exception as exc:
+        raise RuntimeError(
+            "Test 011 requires the independent gguf-py package (gguf.quants). "
+            "It was not importable in this ComfyUI Python environment: "
+            f"{type(exc).__name__}: {exc}"
+        ) from exc
+
+    choices = {
+        "Q3_K": ("attn1.to_q.weight", 11, 110, _dequantize_q3k_block, Q3_K),
+        "Q5_K": ("attn1.to_q.weight", 13, 176, _dequantize_q5k_block, Q5_K),
+    }
+    suffix, wanted_type, block_bytes, local_decoder, reference_decoder = choices[sample_type]
+    candidates = [
+        item for item in reader.tensors
+        if (item[0] == suffix or item[0].endswith("." + suffix))
+        and item[2] == wanted_type
+    ]
+    if not candidates:
+        raise ValueError(f"No {sample_type} tensor found matching {suffix}")
+    tensor = candidates[0]
+    payload = reader.read_tensor_sample(tensor[0], max_bytes=block_bytes)
+    local_values = local_decoder(payload["sample"]).astype(np.float32, copy=False)
+    reference_input = np.frombuffer(payload["sample"], dtype=np.uint8).reshape(1, block_bytes)
+    reference_values = reference_decoder.dequantize_blocks(reference_input).reshape(-1).astype(np.float32, copy=False)
+    if local_values.shape != (256,) or reference_values.shape != (256,):
+        raise ValueError(
+            f"Unexpected decoder shapes: local={local_values.shape}, "
+            f"reference={reference_values.shape}"
+        )
+    if not np.isfinite(local_values).all() or not np.isfinite(reference_values).all():
+        raise ValueError("At least one decoder produced NaN or infinity")
+
+    delta = np.abs(local_values - reference_values)
+    max_abs = float(delta.max())
+    mismatch_count = int(np.count_nonzero(local_values != reference_values))
+    passed = bool(np.allclose(local_values, reference_values, rtol=1e-6, atol=1e-7))
+    lines = [
+        f"FILE: {os.path.basename(reader.path)}",
+        f"TEST 011 | {sample_type} independent decoder comparison",
+        "REFERENCE: installed gguf-py package, gguf.quants",
+        f"TENSOR: {payload['name']}",
+        f"GGUF DIMENSIONS: {list(payload['dims'])}",
+        f"RELATIVE TENSOR OFFSET: {payload['relative_offset']}",
+        f"ABSOLUTE FILE OFFSET: {payload['absolute_offset']}",
+        f"LOCAL DECODER VALUES: {local_values.size}",
+        f"REFERENCE DECODER VALUES: {reference_values.size}",
+        f"MAX ABSOLUTE DIFFERENCE: {max_abs:.9g}",
+        f"NON-IDENTICAL FLOAT VALUES: {mismatch_count}/256",
+        f"LOCAL FIRST 16: " + ", ".join(f"{float(v):.8g}" for v in local_values[:16]),
+        f"REFERENCE FIRST 16: " + ", ".join(f"{float(v):.8g}" for v in reference_values[:16]),
+        f"COMPARISON: {'PASS' if passed else 'FAIL'}",
+        "",
+        "VALIDATION SCOPE:",
+        "  Compares the local decoder against the separately executed gguf-py",
+        "  reference decoder for the same complete 256-value payload block.",
+        "  This does not validate a full tensor decode, matrix multiplication,",
+        "  transformer operation, or model inference.",
+    ]
+    if not passed:
+        raise ValueError("\\n".join(lines))
+    return "\\n".join(lines)
+
+
+class LTX2KQuantReferenceCompare(LTX2GGUFInspect):
+    RETURN_NAMES = ("kquant_reference_comparison",)
+    FUNCTION = "compare_kquant_reference"
+    CATEGORY = "LTX-2/Diagnostics"
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        base = super().INPUT_TYPES()
+        base["required"]["sample_type"] = (["Q3_K", "Q5_K"],)
+        return base
+
+    def compare_kquant_reference(self, checkpoint, sample_type):
+        if checkpoint.startswith("<no .gguf"):
+            raise FileNotFoundError(
+                "No .gguf files were found in ComfyUI's diffusion-model folders."
+            )
+        reader = GGUFReader(_resolve_diffusion_gguf(checkpoint))
+        report = _kquant_reference_compare_report(reader, sample_type)
+        print(f"[LTX-2 TEST 011] {sample_type} matched independent gguf-py decoder")
+        print("[LTX-2 TEST 011] 256 values compared")
+        return {"ui": {"text": [report]}, "result": (report,)}
+
+
 NODE_CLASS_MAPPINGS = {
     "LTX2GGUFInspect": LTX2GGUFInspect,
     "LTX2StructureInspect": LTX2StructureInspect,
@@ -1068,7 +1159,7 @@ NODE_CLASS_MAPPINGS = {
     "LTX2CheckpointParameterAudit": LTX2CheckpointParameterAudit,
     "LTX2TensorPayloadProbe": LTX2TensorPayloadProbe,
     "LTX2TensorPayloadSweep": LTX2TensorPayloadSweep,
-    "LTX2KQuantDequantProbe": LTX2KQuantDequantProbe,
+    "LTX2KQuantDequantProbe": LTX2KQuantDequantProbe,\n    "LTX2KQuantReferenceCompare": LTX2KQuantReferenceCompare,
 }
 NODE_DISPLAY_NAME_MAPPINGS = {
     "LTX2GGUFInspect": "LTX-2 GGUF Inspect (Test 001)",
@@ -1080,5 +1171,5 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     "LTX2CheckpointParameterAudit": "LTX-2 Checkpoint Parameter Audit (Test 007)",
     "LTX2TensorPayloadProbe": "LTX-2 Tensor Payload Probe (Test 008)",
     "LTX2TensorPayloadSweep": "LTX-2 Tensor Payload Sweep (Test 009)",
-    "LTX2KQuantDequantProbe": "LTX-2 K-Quant Dequant Probe (Test 010)",
+    "LTX2KQuantDequantProbe": "LTX-2 K-Quant Dequant Probe (Test 010)",\n    "LTX2KQuantReferenceCompare": "LTX-2 K-Quant Reference Compare (Test 011)",
 }
