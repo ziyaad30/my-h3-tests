@@ -7,6 +7,7 @@ embeddings connectors are deliberately a separate, subsequent stage.
 from __future__ import annotations
 
 import ctypes
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -33,7 +34,7 @@ class LTX2GemmaHandle:
 
 
 def load_gemma(model_path: str, connector_path: str, gpu_layers: int,
-               context: int, batch: int) -> LTX2GemmaHandle:
+               context: int, batch: int, llama_wheel_path: str = "") -> LTX2GemmaHandle:
     model = Path(model_path)
     connector = Path(connector_path)
     if not model.is_file():
@@ -58,6 +59,13 @@ def load_gemma(model_path: str, connector_path: str, gpu_layers: int,
                 "Unexpected distilled AV connector inventory: "
                 f"video={video_count}, audio={audio_count}; expected 29 each"
             )
+
+    if llama_wheel_path.strip():
+        wheel_dir = str(Path(llama_wheel_path).resolve())
+        if not Path(wheel_dir).is_dir():
+            raise FileNotFoundError(f"llama_cpp wheel target directory not found: {wheel_dir}")
+        if wheel_dir not in sys.path:
+            sys.path.insert(0, wheel_dir)
 
     from llama_cpp import Llama
     from llama_cpp import llama_cpp as binding
