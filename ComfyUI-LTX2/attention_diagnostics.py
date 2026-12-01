@@ -305,8 +305,8 @@ def _real_video_self_attention_report(reader, sample_type):
     ])
     if failures:
         lines.append("FAILED STAGES: " + "; ".join(failures))
-        raise ValueError("\\n".join(lines))
-    return "\\n".join(lines)
+        raise ValueError("\n".join(lines))
+    return "\n".join(lines)
 
 
 class LTX2RealVideoSelfAttentionCheck(LTX2GGUFInspect):
