@@ -78,8 +78,11 @@ def run_b64(checkpoint, video_latent, audio_latent, video_context, audio_context
     residual = np.asarray(capture["residual_in"], dtype=np.float32)
     if residual.ndim != 3 or residual.shape[-1] != VIDEO_DIM:
         raise ValueError(f"Unexpected video FFN residual shape: {residual.shape}")
-    shift = reference_table[3].reshape(1, 1, VIDEO_DIM) + reference_modulation[:, :, 3, :]
-    scale = reference_table[4].reshape(1, 1, VIDEO_DIM) + reference_modulation[:, :, 4, :]
+    # Isolate RMSNorm from timestep-MLP rounding: the timestep branch is
+    # independently compared above, while this check must use the exact
+    # modulation tensor consumed by the CUDA block.
+    shift = reference_table[3].reshape(1, 1, VIDEO_DIM) + actual_modulation[:, :, 3, :]
+    scale = reference_table[4].reshape(1, 1, VIDEO_DIM) + actual_modulation[:, :, 4, :]
     # Accumulate the independent CPU RMS reduction in float64. At block 47,
     # residual magnitudes are large enough that NumPy's default float32 mean
     # introduces avoidable reduction error versus torch's CUDA reduction. Cast
