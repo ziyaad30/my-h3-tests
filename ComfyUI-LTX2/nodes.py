@@ -48,7 +48,7 @@ def _structure_report(reader, max_samples=3):
     block_members = defaultdict(list)
     outside = []
     for name, dims, kind, _offset in tensors:
-        match = re.search(r"(?:^|\.)transformer_blocks\.(\\d+)\.(.*)", name)
+        match = re.search(r"(?:^|\.)transformer_blocks\.(\d+)\.(.*)", name)
         if match:
             block_members[int(match.group(1))].append((name, dims, kind, match.group(2)))
         else:
@@ -178,7 +178,7 @@ class LTX2StructureInspect(LTX2GGUFInspect):
         reader = GGUFReader(_resolve_diffusion_gguf(checkpoint))
         report = _structure_report(reader)
         print("[LTX-2 TEST 002] Transformer structure inspection passed")
-        block_count = len({int(match.group(1)) for tensor in reader.tensors if (match := re.search(r"(?:^|\.)transformer_blocks\.(\\d+)\.", tensor[0]))})
+        block_count = len({int(match.group(1)) for tensor in reader.tensors if (match := re.search(r"(?:^|\.)transformer_blocks\.(\d+)\.", tensor[0]))})
         print(f"[LTX-2 TEST 002] {len(reader.tensors)} tensors | {block_count} blocks")
         return {"ui": {"text": [report]}, "result": (report,)}
 
