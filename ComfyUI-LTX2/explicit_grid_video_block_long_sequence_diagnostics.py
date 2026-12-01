@@ -261,7 +261,25 @@ def _real_video_block_long_sequence_report(reader, sample_type, positions_overri
             diff=float(np.max(np.abs(actual_np-expected)))
             passed=bool(np.allclose(actual_np,expected,rtol=1e-4,atol=1e-4))
             stage_results.append((label,diff,passed))
-            if not passed: failures.append(f"{token_count} tokens: {label}")
+            if not passed:
+                failures.append(f"{token_count} tokens: {label}")
+                if label == "FFN OUTPUT":
+                    delta = np.abs(actual_np - expected)
+                    flat_index = int(np.argmax(delta))
+                    index = np.unravel_index(flat_index, delta.shape)
+                    ref_value = float(expected[index])
+                    gpu_value = float(actual_np[index])
+                    tolerance = np.float32(1e-4) + np.float32(1e-4) * np.abs(expected)
+                    exceed = int(np.count_nonzero(delta > tolerance))
+                    rmse = float(np.sqrt(np.mean(np.square(actual_np - expected, dtype=np.float64))))
+                    lines.append(
+                        f"FFN OUTPUT DETAIL | TOKENS: {token_count} | "
+                        f"MAX_ABS: {diff:.9g} | RMSE: {rmse:.9g} | "
+                        f"OVER_TOL: {exceed}/{delta.size} | "
+                        f"INDEX: {index} | GPU: {gpu_value:.9g} | CPU: {ref_value:.9g} | "
+                        f"DELTA: {gpu_value-ref_value:.9g} | "
+                        f"CPU_ABS_MAX: {float(np.max(np.abs(expected))):.9g}"
+                    )
         worst_label,worst_diff,_=max(stage_results,key=lambda item:item[1])
         failed_labels=[label for label,_,passed in stage_results if not passed]
         lines.append(
