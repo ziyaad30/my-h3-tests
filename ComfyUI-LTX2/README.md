@@ -314,3 +314,10 @@ Adds **LTX-2 Explicit Grid Integrated Video Block Sequence (Test 045)**. It exte
 ### Test 046 — Explicit-Grid Integrated Video Block Long-Sequence Sweep
 
 Adds **LTX-2 Explicit Grid Integrated Video Block Long-Sequence Sweep (Test 046)**. It uses the same real checkpoint projections and integrated video self-attention → text cross-attention → FFN reference path as Test 045, but evaluates contiguous prefixes of 32, 64, 128 and 256 positions from a user-configured patch grid. Defaults are 4 frames × 8 × 8 latent positions (256 tokens), patch size 1, temporal/spatial scales 8/32, 24 FPS and causal temporal correction enabled. Video hidden states and text context remain deterministic synthetic activations. It does not validate production patchifier/RoPE metadata, AV exchange, prompt conditioning or production attention masks. Run Q3_K and Q5_K separately. CUDA and gguf-py are required; CPU fallback is disabled.
+
+
+### Test 049 — Complete AV Block Tensor Manifest
+
+Adds **LTX-2 AV Block Tensor Manifest (Test 049)**. This reads the selected GGUF's tensor directory and reports the exact attention, Q/K normalization, FFN, and modulation-table paths for a selected transformer block. It also checks required projection/bias/norm path coverage across all detected blocks and lists relevant top-level conditioning/output tensors and quantization counts.
+
+Run Test 049 once with the distilled Q3_K_S checkpoint before wiring the full AV block. It reads no tensor payloads and does not allocate model weights or run inference. Its purpose is to make the implementation bind to the checkpoint's actual names and shapes rather than guessed names.
