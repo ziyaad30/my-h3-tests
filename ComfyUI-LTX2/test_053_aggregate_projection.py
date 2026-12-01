@@ -17,8 +17,6 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 from safetensors import safe_open
-from llama_cpp import Llama
-from llama_cpp import llama_cpp as binding
 
 
 TEST_NUMBER = "053"
@@ -30,6 +28,7 @@ EXPECTED_INPUT = EXPECTED_LAYERS * EXPECTED_HIDDEN
 
 def main() -> int:
     parser = argparse.ArgumentParser()
+    parser.add_argument("--llama-wheel", default=None, help="Optional isolated llama_cpp wheel target directory")
     parser.add_argument("--model", required=True, help="Gemma3 GGUF path")
     parser.add_argument("--connector", required=True, help="LTX-2 distilled embeddings connector safetensors")
     parser.add_argument("--gpu-layers", type=int, default=15)
@@ -40,6 +39,13 @@ def main() -> int:
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--output-chunk", type=int, default=64)
     args = parser.parse_args()
+
+    if args.llama_wheel:
+        wheel_path = str(Path(args.llama_wheel).resolve())
+        if wheel_path not in sys.path:
+            sys.path.insert(0, wheel_path)
+    from llama_cpp import Llama
+    from llama_cpp import llama_cpp as binding
 
     log_path = Path(args.log)
     started = time.perf_counter()
