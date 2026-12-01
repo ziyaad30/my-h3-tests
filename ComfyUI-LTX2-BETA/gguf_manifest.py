@@ -205,10 +205,11 @@ class LTX2GGUFManifest:
 
     RETURN_TYPES = ("STRING",)
     RETURN_NAMES = ("manifest",)
+    OUTPUT_NODE = True
     FUNCTION = "inspect"
     CATEGORY = "LTX-2 Beta/Validation"
 
     def inspect(self, checkpoint_path):
         report = inspect_gguf(checkpoint_path)
         print("[LTX-2 BETA B3.0] GGUF header manifest generated | payload_reads=0 | inference=0")
-        return (report,)
+        return {"ui": {"text": [report]}, "result": (report,)}
