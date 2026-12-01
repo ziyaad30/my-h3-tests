@@ -148,3 +148,11 @@ The ComfyUI test runs the same projection at 1, 4, 8, and 16 tokens and compares
 Adds **LTX-2 Tiled K-Quant Triton Linear (Test 019)**. Each Triton program handles one output row and a tile of up to four token vectors. It decodes each 256-value Q3_K or Q5_K block once in that program, broadcasts the decoded values across the token tile, and accumulates the token projections. The final partial token tile is masked using the actual token count.
 
 The node compares token counts 1, 4, 8, and 16 against the same independent `gguf-py` chunk-decoded NumPy reference used by Test 017. This validates numerical correctness of the tiled mapping; it does not yet establish a speedup. Run Test 019 for both Q3_K and Q5_K before using the kernel in transformer layers.
+
+### Test 020 — Packed K-Quant Triton Kernel Benchmark
+
+Adds **LTX-2 K-Quant Triton Kernel Benchmark (Test 020)**. It compares the Test 017 batched kernel with the Test 019 tiled kernel using the same packed projection weights and identical input matrices at 1, 4, 8, and 16 tokens.
+
+Both kernels are warmed up before timing. CUDA events measure GPU execution over 50 launches per round and five rounds per kernel; the report uses the median per-launch latency and calculates tokens per second and tiled speedup. Packed-weight upload, input construction, CPU reference decoding, and file I/O are excluded from timed regions. Measurement order alternates between kernels to reduce systematic order bias.
+
+Run Q3_K and Q5_K separately. The result is an isolated linear-kernel benchmark, not a transformer-layer or end-to-end inference benchmark. Do not infer a general speedup from one token count or one quantization format; use the per-token results.
