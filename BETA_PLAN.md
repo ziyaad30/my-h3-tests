@@ -22,13 +22,12 @@ Diagnostic implementation does not equal full-model validation.
 ## Production milestones
 
 ### B0 — GGUF text encoder and llama-cpp-python integration
-Implement the first usable production component around the LTX-compatible Gemma GGUF, using the user's existing low-level llama-cpp-python integration and custom layer-output support. Validate tokenizer/BOS handling, decoder execution, extraction of all required layer outputs, and deterministic output shapes.
-The LTX text path is not a final-layer-only embedding: it uses multi-layer Gemma features, LTX-trained projection weights, and separate video/audio embedding connectors. Verify the exact projection and connector tensors/assets required by this distilled checkpoint before implementing or assuming their source.
-**Gate:** prompt text → GGUF Gemma through llama-cpp-python → validated video and audio conditioning tensors with the expected dimensions and finite values.
+**Implemented in the beta package:** LTX2GemmaGGUFLoader and LTX2GemmaPromptFeatures load the Gemma3 GGUF, use the custom 49-state capture API, apply the verified 19B V1 normalization, and stream the aggregate projection in CUDA row chunks. The nodes emit pre-connector [1,T,3840] features and an attention mask. The checkpoint loader validates the aggregate shape and the 29+29 AV connector tensor counts.
+**Still required:** run these nodes in the user's ComfyUI environment, then implement and validate both connector forward passes. The B0 gate is not complete until separate video/audio conditioning tensors pass a reference shape/value test.
 
 ### B1 — Conditioning interface and ComfyUI node
-Expose the validated encoder through a small ComfyUI node, with prompt token lengths/masks and separate video/audio contexts preserved exactly. No diffusion transformer work is allowed to depend on placeholder or guessed conditioning.
-**Gate:** repeatable prompt encoding and conditioning output accepted by a reference shape/value test.
+Complete the ComfyUI interface by adding the official 2-block video and audio connector forward passes. Preserve prompt masks and separate modality contexts; do not expose pre-connector features as final conditioning.
+**Gate:** repeatable prompt encoding and separate video/audio contexts accepted by a reference shape/value test.
 
 ### B2 — Clean package and checkpoint config
 Create isolated package configuration, exact target checkpoint tensor-name/shape/quant validation and import checks.
