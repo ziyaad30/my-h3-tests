@@ -59,3 +59,8 @@ Adds **LTX-2 Reference Operations Audit (Test 006)**. This diagnostic documents 
 Important: upstream defaults are explicitly labelled as reference defaults, not checkpoint metadata. The node reports matching configuration metadata when present and does not infer missing settings from tensor shapes. It reads only the GGUF header and tensor directory; it does not read tensor payloads, load weights, or run inference.
 
 Run **LTX-2 Reference Operations Audit (Test 006)** from **LTX-2/Diagnostics** using the same checkpoint dropdown.
+
+
+## Seventh milestone: Test 007
+
+Adds **LTX-2 Checkpoint Parameter Audit (Test 007)**. This inventories the actual checkpoint tensor directory by parameter family (normalization, biases, modulation, projections, conditioning/embeddings, and other block parameters). It reports exact paths, GGUF-order dimensions, quantization types, per-path block coverage, per-block family counts, and all non-block tensors. It does not load tensor payloads or run inference.
