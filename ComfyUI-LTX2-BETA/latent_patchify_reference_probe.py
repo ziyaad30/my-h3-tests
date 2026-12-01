@@ -14,8 +14,8 @@ from .gguf_reader import GGUFReader
 
 
 def _numpy_patchify(video, audio, causal):
-    video_array = video.detach().cpu().contiguous().numpy()
-    audio_array = audio.detach().cpu().contiguous().numpy()
+    video_array = video.detach().cpu().float().contiguous().detach().cpu().numpy()
+    audio_array = audio.detach().cpu().float().contiguous().detach().cpu().numpy()
     batch, channels, frames, height, width = video_array.shape
     audio_batch, audio_channels, audio_frames, audio_frequency = audio_array.shape
     if batch != audio_batch:
@@ -69,8 +69,8 @@ def _cpu_dense_projection(reader, name, inputs, in_features, out_features):
             f"{bias_name}: expected dense bias [{out_features}], "
             f"found {bias_kind} {list(bias_dims)}"
         )
-    matrix = weight.numpy().reshape(out_features, in_features)
-    vector = bias.numpy().reshape(1, out_features)
+    matrix = weight.detach().cpu().numpy().reshape(out_features, in_features)
+    vector = bias.detach().cpu().numpy().reshape(1, out_features)
     result = inputs @ matrix.T
     result += vector
     return np.asarray(result, dtype=np.float32)
@@ -102,24 +102,24 @@ def run_b53(checkpoint, block_index, video_latent, audio_latent):
     # Production patchifier implementation, run on CPU so its output can be
     # compared directly with the separate NumPy layout/coordinate reference.
     video_tokens, audio_tokens, video_coords, audio_coords = _patchify(
-        video.detach().cpu(), audio.detach().cpu(), False
+        video.detach().cpu().float(), audio.detach().cpu().float(), False
     )
     ref_video, ref_audio, ref_video_coords, ref_audio_coords = _numpy_patchify(
         video, audio, False
     )
 
-    video_patch_error = _difference(video_tokens.numpy(), ref_video)
-    audio_patch_error = _difference(audio_tokens.numpy(), ref_audio)
-    video_coord_error = _difference(video_coords.numpy(), ref_video_coords)
-    audio_coord_error = _difference(audio_coords.numpy(), ref_audio_coords)
+    video_patch_error = _difference(video_tokens.detach().cpu().numpy(), ref_video)
+    audio_patch_error = _difference(audio_tokens.detach().cpu().numpy(), ref_audio)
+    video_coord_error = _difference(video_coords.detach().cpu().numpy(), ref_video_coords)
+    audio_coord_error = _difference(audio_coords.detach().cpu().numpy(), ref_audio_coords)
 
-    if not np.array_equal(video_tokens.numpy(), ref_video):
+    if not np.array_equal(video_tokens.detach().cpu().numpy(), ref_video):
         raise RuntimeError(f"Video patchification differs from independent NumPy layout: max_abs={video_patch_error[0]:.9g}")
-    if not np.array_equal(audio_tokens.numpy(), ref_audio):
+    if not np.array_equal(audio_tokens.detach().cpu().numpy(), ref_audio):
         raise RuntimeError(f"Audio patchification differs from independent NumPy layout: max_abs={audio_patch_error[0]:.9g}")
-    if not np.allclose(video_coords.numpy(), ref_video_coords, rtol=0.0, atol=1e-7):
+    if not np.allclose(video_coords.detach().cpu().numpy(), ref_video_coords, rtol=0.0, atol=1e-7):
         raise RuntimeError(f"Video coordinates differ from independent NumPy reference: max_abs={video_coord_error[0]:.9g}")
-    if not np.allclose(audio_coords.numpy(), ref_audio_coords, rtol=0.0, atol=1e-7):
+    if not np.allclose(audio_coords.detach().cpu().numpy(), ref_audio_coords, rtol=0.0, atol=1e-7):
         raise RuntimeError(f"Audio coordinates differ from independent NumPy reference: max_abs={audio_coord_error[0]:.9g}")
 
     weights = GGUFBlockWeights(reader, int(block_index))
@@ -129,10 +129,10 @@ def run_b53(checkpoint, block_index, video_latent, audio_latent):
     with torch.inference_mode():
         video_actual = weights.global_linear(
             "patchify_proj.weight", video_input, 128, VIDEO_DIM
-        ).detach().cpu().numpy()
+        ).detach().cpu().detach().cpu().numpy()
         audio_actual = weights.global_linear(
             "audio_patchify_proj.weight", audio_input, 128, AUDIO_DIM
-        ).detach().cpu().numpy()
+        ).detach().cpu().detach().cpu().numpy()
 
     video_reference = _cpu_dense_projection(
         reader, "patchify_proj.weight", ref_video, 128, VIDEO_DIM
@@ -155,8 +155,8 @@ def run_b53(checkpoint, block_index, video_latent, audio_latent):
         f"VIDEO LATENT: {tuple(video.shape)} -> tokens={tuple(video_tokens.shape)}",
         f"AUDIO LATENT: {tuple(audio.shape)} -> tokens={tuple(audio_tokens.shape)}",
         "PATCHIFY REFERENCE: independent NumPy transpose/reshape + coordinate construction",
-        f"VIDEO PATCHIFY: max_abs={video_patch_error[0]:.9g} | exact={np.array_equal(video_tokens.numpy(), ref_video)} | PASS",
-        f"AUDIO PATCHIFY: max_abs={audio_patch_error[0]:.9g} | exact={np.array_equal(audio_tokens.numpy(), ref_audio)} | PASS",
+        f"VIDEO PATCHIFY: max_abs={video_patch_error[0]:.9g} | exact={np.array_equal(video_tokens.detach().cpu().numpy(), ref_video)} | PASS",
+        f"AUDIO PATCHIFY: max_abs={audio_patch_error[0]:.9g} | exact={np.array_equal(audio_tokens.detach().cpu().numpy(), ref_audio)} | PASS",
         f"VIDEO COORDINATES: max_abs={video_coord_error[0]:.9g} | tolerance=1e-7 | PASS",
         f"AUDIO COORDINATES: max_abs={audio_coord_error[0]:.9g} | tolerance=1e-7 | PASS",
         "PROJECTION REFERENCE: independent CPU GGUF dense-payload decode + NumPy matrix multiply + stored bias",
