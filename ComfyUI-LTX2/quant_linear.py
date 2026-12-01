@@ -659,7 +659,7 @@ def _ltx2_rms_norm_numpy(values, weight, eps=1e-6):
     return normalized * weight[None, :]
 
 
-def _real_qk_rope_report(reader, sample_type):
+def _real_qk_rope_report(reader, sample_type, positions_override=None):
     """Validate real Q/K projections, full-width RMSNorm, and 3-axis video RoPE."""
     import os
     import numpy as np
@@ -732,10 +732,25 @@ def _real_qk_rope_report(reader, sample_type):
         f"K NORM: {k_norm_name} | {k_norm_type} | {list(k_norm.shape)}",
         "HEAD CONFIG: 32 x 128",
         "ROPE: split 3-axis video | theta 10000 | max_pos [20, 2048, 2048]",
-        "POSITION GRID: synthetic [t, y, x] ranges; midpoint indices enabled",
+        (
+            "POSITION GRID: supplied patchifier-grid positions; midpoint indices enabled"
+            if positions_override is not None
+            else "POSITION GRID: synthetic [t, y, x] ranges; midpoint indices enabled"
+        ),
         "RMSNORM EPSILON: 1e-6",
         "",
     ]
+
+    if positions_override is not None:
+        positions_override = np.asarray(positions_override, dtype=np.float32)
+        if positions_override.ndim != 4 or positions_override.shape[:2] != (1, 3) or positions_override.shape[3] != 2:
+            raise ValueError(
+                "positions_override must have shape [1, 3, tokens, 2]."
+            )
+        if positions_override.shape[2] < 4:
+            raise ValueError(
+                "The supplied position grid must contain at least four tokens."
+            )
 
     for token_count in (1, 4):
         indices = np.arange(q_layer.in_features, dtype=np.float32)
@@ -745,12 +760,19 @@ def _real_qk_rope_report(reader, sample_type):
             for i in range(token_count)
         ]).astype(np.float32, copy=False)
 
-        # Match the upstream [batch, axes, tokens, start/end] layout.
-        positions = np.empty((1, 3, token_count, 2), dtype=np.float32)
-        for i in range(token_count):
-            positions[0, 0, i] = (i * 2.0, i * 2.0 + 1.0)
-            positions[0, 1, i] = (16.0 + i * 4.0, 17.0 + i * 4.0)
-            positions[0, 2, i] = (32.0 + i * 8.0, 34.0 + i * 8.0)
+        if positions_override is None:
+            # Match the upstream [batch, axes, tokens, start/end] layout.
+            positions = np.empty((1, 3, token_count, 2), dtype=np.float32)
+            for i in range(token_count):
+                positions[0, 0, i] = (i * 2.0, i * 2.0 + 1.0)
+                positions[0, 1, i] = (16.0 + i * 4.0, 17.0 + i * 4.0)
+                positions[0, 2, i] = (32.0 + i * 8.0, 34.0 + i * 8.0)
+        else:
+            selected_indices = np.linspace(
+                0, positions_override.shape[2] - 1,
+                num=token_count, dtype=np.int64,
+            )
+            positions = positions_override[:, :, selected_indices, :].copy()
 
         input_gpu = torch.from_numpy(input_cpu.copy()).to(device=device)
         positions_gpu = torch.from_numpy(positions.copy()).to(device=device)
