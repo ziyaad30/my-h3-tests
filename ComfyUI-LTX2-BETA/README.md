@@ -136,3 +136,7 @@ Adds **LTX-2 Beta: Distilled AV Sampler (B8)**. Feed the native ComfyUI video/au
 The **steps** input is required: the user must explicitly choose a value from 1–50; there is no built-in default or automatic fallback. At 8, B8 uses the exact official distilled sigma schedule. Other step counts resample the official sigma curve; those custom schedules are derived schedules, not separately published distilled presets. The sampler preserves the incoming ComfyUI latent dictionaries and their metadata. B8 shows one continuous native ComfyUI progress bar for the full run: 48 transformer blocks × the selected number of steps (for example, 384 units at 8 steps). It advances once per completed block, with no separate micro-progress bars per step.
 
 This is still a beta sampler: successful execution and finite tensors do not establish visual quality or full numerical equivalence. Video/audio VAE decoding and output-quality validation remain separate milestones.\n
+
+## Duration to frames utility
+
+Adds **LTX-2 Beta: Duration to Frames**. Set duration in seconds and frame rate (FPS). The node outputs a frame count for both native latent inputs: connect **frames** to `EmptyLTXVLatentVideo.length` and `LTXVEmptyLatentAudio.frames_number`; connect **frame_rate** to the audio node's `frame_rate`. It rounds to the nearest valid LTX frame count (8n+1) and reports the resulting exact duration as `actual_seconds`. LTX frame duration is measured across frame intervals: `(frames - 1) / fps`.
