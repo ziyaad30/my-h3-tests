@@ -253,7 +253,7 @@ class GGUFBlockWeights:
         return result
 
     def forward(self, video, audio, video_context, audio_context, attention_mask,
-                video_pe, audio_pe, video_cross_pe, audio_cross_pe):
+                video_pe, audio_pe, video_cross_pe, audio_cross_pe, modulation=None):
         batch, video_tokens, _ = video.shape
         audio_tokens = audio.shape[1]
         v_table = self.table("scale_shift_table", 6, VIDEO_DIM)
@@ -261,15 +261,30 @@ class GGUFBlockWeights:
         a2v_audio_table = self.table("scale_shift_table_a2v_ca_audio", 5, AUDIO_DIM)
         a2v_video_table = self.table("scale_shift_table_a2v_ca_video", 5, VIDEO_DIM)
 
-        # The block consumes timestep modulation produced by top-level AdaLN.
-        # This B5 integration probe supplies zero modulation, leaving the real
-        # checkpoint scale/shift/gate tables active.
-        v_ts = torch.zeros((batch, video_tokens, 6, VIDEO_DIM), device="cuda", dtype=torch.float32)
-        a_ts = torch.zeros((batch, audio_tokens, 6, AUDIO_DIM), device="cuda", dtype=torch.float32)
-        v_cross_ss_ts = torch.zeros((batch, video_tokens, 4, VIDEO_DIM), device="cuda", dtype=torch.float32)
-        a_cross_ss_ts = torch.zeros((batch, audio_tokens, 4, AUDIO_DIM), device="cuda", dtype=torch.float32)
-        v_cross_gate_ts = torch.zeros((batch, video_tokens, 1, VIDEO_DIM), device="cuda", dtype=torch.float32)
-        a_cross_gate_ts = torch.zeros((batch, audio_tokens, 1, AUDIO_DIM), device="cuda", dtype=torch.float32)
+        # B5.0 keeps zero modulation; B5.1 supplies checkpoint AdaLN outputs.
+        if modulation is None:
+            v_ts = torch.zeros((batch, video_tokens, 6, VIDEO_DIM), device="cuda", dtype=torch.float32)
+            a_ts = torch.zeros((batch, audio_tokens, 6, AUDIO_DIM), device="cuda", dtype=torch.float32)
+            v_cross_ss_ts = torch.zeros((batch, video_tokens, 4, VIDEO_DIM), device="cuda", dtype=torch.float32)
+            a_cross_ss_ts = torch.zeros((batch, audio_tokens, 4, AUDIO_DIM), device="cuda", dtype=torch.float32)
+            v_cross_gate_ts = torch.zeros((batch, video_tokens, 1, VIDEO_DIM), device="cuda", dtype=torch.float32)
+            a_cross_gate_ts = torch.zeros((batch, audio_tokens, 1, AUDIO_DIM), device="cuda", dtype=torch.float32)
+        else:
+            v_ts, a_ts = modulation["video_timestep"], modulation["audio_timestep"]
+            v_cross_ss_ts = modulation["video_cross_scale_shift"]
+            a_cross_ss_ts = modulation["audio_cross_scale_shift"]
+            v_cross_gate_ts, a_cross_gate_ts = modulation["video_cross_gate"], modulation["audio_cross_gate"]
+            required = (
+                (v_ts, (batch, video_tokens, 6, VIDEO_DIM)),
+                (a_ts, (batch, audio_tokens, 6, AUDIO_DIM)),
+                (v_cross_ss_ts, (batch, video_tokens, 4, VIDEO_DIM)),
+                (a_cross_ss_ts, (batch, audio_tokens, 4, AUDIO_DIM)),
+                (v_cross_gate_ts, (batch, video_tokens, 1, VIDEO_DIM)),
+                (a_cross_gate_ts, (batch, audio_tokens, 1, AUDIO_DIM)),
+            )
+            for tensor, shape in required:
+                if tuple(tensor.shape) != shape or tensor.device.type != "cuda":
+                    raise ValueError(f"Bad B5.1 modulation tensor: expected CUDA {shape}, got {tuple(tensor.shape)} on {tensor.device}")
 
         # Video self-attention and text cross-attention.
         v_shift, v_scale = self.ada(v_table, v_ts, 0, 2)
