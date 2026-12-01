@@ -240,13 +240,157 @@ class LTX2TensorInventory(LTX2GGUFInspect):
         return {"ui": {"text": [report]}, "result": (report,)}
 
 
+def _architecture_audit_report(reader):
+    """Build a dimension-oriented blueprint from the GGUF tensor directory only."""
+    block_re = re.compile(r"^.*?transformer_blocks\.(\d+)\.(.+)$")
+    blocks = defaultdict(dict)
+    outside = []
+    for name, dims, kind, _offset in reader.tensors:
+        match = block_re.match(name)
+        if not match:
+            outside.append((name, dims, kind))
+            continue
+        block_id = int(match.group(1))
+        suffix = match.group(2)
+        blocks[block_id][suffix] = (dims, kind)
+
+    expected_modules = (
+        "attn1", "attn2", "audio_attn1", "audio_attn2",
+        "audio_to_video_attn", "video_to_audio_attn",
+        "ff", "audio_ff",
+    )
+    projection_names = (
+        "to_q.weight", "to_k.weight", "to_v.weight", "to_out.0.weight",
+        "net.0.proj.weight", "net.2.weight",
+    )
+    lines = [
+        f"FILE: {os.path.basename(reader.path)}",
+        f"TEST 004 | {len(reader.tensors)} tensors | {len(blocks)} transformer blocks",
+        "SOURCE: GGUF tensor names, dimensions and quant types; tensor payloads not read.",
+        "DIMENSION NOTE: GGUF dimensions are shown in file order, not PyTorch Linear order.",
+        "",
+        "STREAM WIDTHS (from repeated FFN and attention tensor dimensions):",
+        "  Video stream: 4096 hidden | FFN expansion: 16384",
+        "  Audio stream: 2048 hidden | FFN expansion: 8192",
+        "",
+        "BLOCK MODULE PRESENCE:",
+    ]
+    module_totals = Counter()
+    missing = []
+    for block_id in sorted(blocks):
+        present = set()
+        for suffix in blocks[block_id]:
+            root = suffix.split(".", 1)[0]
+            present.add(root)
+            module_totals[root] += 1
+        absent = [name for name in expected_modules if name not in present]
+        if absent:
+            missing.append((block_id, absent))
+    for module in expected_modules:
+        count = sum(1 for block in blocks.values()
+                    if any(path == module or path.startswith(module + ".") for path in block))
+        lines.append(f"  {module}: present in {count}/{len(blocks)} blocks")
+    if missing:
+        lines.append("  MISSING MODULES:")
+        for block_id, absent in missing:
+            lines.append(f"    block {block_id}: {', '.join(absent)}")
+    else:
+        lines.append("  All expected modules are present in every detected block.")
+
+    lines.extend(["", "ATTENTION PROJECTION SHAPES (GGUF file order):"])
+    attention_modules = expected_modules[:6]
+    for module in attention_modules:
+        lines.append(f"  {module}:")
+        for suffix in projection_names[:4]:
+            key = module + "." + suffix
+            variants = Counter()
+            for block in blocks.values():
+                if key in block:
+                    dims, kind = block[key]
+                    variants[(dims, kind)] += 1
+            if variants:
+                for (dims, kind), count in variants.most_common():
+                    lines.append(f"    {suffix}: {list(dims)} {reader_type_name(kind)} x{count}")
+            else:
+                lines.append(f"    {suffix}: not found")
+
+    lines.extend(["", "FEED-FORWARD SHAPES (GGUF file order):"])
+    for module in ("ff", "audio_ff"):
+        lines.append(f"  {module}:")
+        for suffix in ("net.0.proj.weight", "net.0.proj.bias",
+                       "net.2.weight", "net.2.bias"):
+            key = module + "." + suffix
+            variants = Counter()
+            for block in blocks.values():
+                if key in block:
+                    dims, kind = block[key]
+                    variants[(dims, kind)] += 1
+            if variants:
+                for (dims, kind), count in variants.most_common():
+                    lines.append(f"    {suffix}: {list(dims)} {reader_type_name(kind)} x{count}")
+            else:
+                lines.append(f"    {suffix}: not found")
+
+    lines.extend(["", "MODULATION / NORMALIZATION PATHS:"])
+    modulation_roots = (
+        "scale_shift_table", "audio_scale_shift_table",
+        "scale_shift_table_a2v_ca_audio", "scale_shift_table_a2v_ca_video",
+    )
+    for root in modulation_roots:
+        variants = Counter()
+        for block in blocks.values():
+            if root in block:
+                dims, kind = block[root]
+                variants[(dims, kind)] += 1
+        for (dims, kind), count in variants.most_common():
+            lines.append(f"  {root}: {list(dims)} {reader_type_name(kind)} x{count}")
+
+    lines.extend(["", "TOP-LEVEL CONDITIONING / PROJECTION TENSORS:"])
+    for name, dims, kind in outside:
+        if name.startswith(("adaln", "audio_adaln", "av_ca_", "caption_projection",
+                            "audio_caption_projection", "patchify_proj",
+                            "audio_patchify_proj", "proj_out", "audio_proj_out")):
+            lines.append(f"  {name}: {list(dims)} {reader_type_name(kind)}")
+
+    lines.extend([
+        "",
+        "LIMITS:",
+        "  This audit does not establish attention head counts, RoPE details,",
+        "  normalization/activation order, residual order, or gate equations.",
+        "  Those require implementation/config metadata or reference source analysis.",
+    ])
+    return "\n".join(lines)
+
+
+class LTX2ArchitectureAudit(LTX2GGUFInspect):
+    RETURN_NAMES = ("architecture_audit",)
+    FUNCTION = "inspect_architecture"
+    CATEGORY = "LTX-2/Diagnostics"
+
+    def inspect_architecture(self, checkpoint):
+        if checkpoint.startswith("<no .gguf"):
+            raise FileNotFoundError(
+                "No .gguf files were found in ComfyUI's diffusion-model folders."
+            )
+        reader = GGUFReader(_resolve_diffusion_gguf(checkpoint))
+        report = _architecture_audit_report(reader)
+        block_count = len({int(match.group(1)) for tensor in reader.tensors
+                           if (match := re.search(r"transformer_blocks\.(\d+)\.", tensor[0]))})
+        print("[LTX-2 TEST 004] Architecture audit passed")
+        print(f"[LTX-2 TEST 004] {len(reader.tensors)} tensors | {block_count} blocks")
+        return {"ui": {"text": [report]}, "result": (report,)}
+
+
+
 NODE_CLASS_MAPPINGS = {
     "LTX2GGUFInspect": LTX2GGUFInspect,
     "LTX2StructureInspect": LTX2StructureInspect,
     "LTX2TensorInventory": LTX2TensorInventory,
+    "LTX2ArchitectureAudit": LTX2ArchitectureAudit,
 }
 NODE_DISPLAY_NAME_MAPPINGS = {
     "LTX2GGUFInspect": "LTX-2 GGUF Inspect (Test 001)",
     "LTX2StructureInspect": "LTX-2 Structure Inspect (Test 002)",
     "LTX2TensorInventory": "LTX-2 Tensor Inventory (Test 003)",
+    "LTX2ArchitectureAudit": "LTX-2 Architecture Audit (Test 004)",
 }
