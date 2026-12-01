@@ -78,11 +78,13 @@ def _rope_angle_arithmetic_report(reader):
         angle_cpu32 = product_cpu64.astype(np.float32)
 
         # Alternate algebraic order, evaluated independently on both devices.
+        index_grid_gpu = indices_gpu64.view(1, 1, 1, -1)
+        index_grid_cpu = indices_np32.astype(np.float64)[None, None, None, :]
         product_alt_gpu64 = (
-            signed_gpu.unsqueeze(-1) * indices_gpu64.view(1, 1, 1, -1)
+            (frac_gpu.unsqueeze(-1) * 2.0) * index_grid_gpu - index_grid_gpu
         )
         product_alt_cpu64 = (
-            signed_cpu[..., None] * indices_np32.astype(np.float64)[None, None, None, :]
+            (frac_cpu[..., None] * 2.0) * index_grid_cpu - index_grid_cpu
         )
 
         # Compare raw FP64 intermediates before the final FP32 cast, then the
@@ -99,7 +101,8 @@ def _rope_angle_arithmetic_report(reader):
             f"SIGNED64 {max_diff(signed_gpu, signed_cpu):.3g} | "
             f"PRODUCT64 {max_diff(product_gpu64, product_cpu64):.3g} | "
             f"ANGLE32 {max_diff(angle_gpu32, angle_cpu32):.3g} | "
-            f"ORDER64 {max_diff(product_gpu64, product_alt_gpu64):.3g}"
+            f"ALT_ORDER64 {max_diff(product_alt_gpu64, product_alt_cpu64):.3g} | "
+            f"ORDER_SENS {max_diff(product_gpu64, product_alt_gpu64):.3g}"
         )
 
     return "\n".join(lines)
