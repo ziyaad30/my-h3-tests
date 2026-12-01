@@ -24,31 +24,33 @@ Diagnostic implementation does not equal full-model validation.
 ### B0 — GGUF text encoder and llama-cpp-python integration
 Implemented and user-smoke-tested: Gemma3 GGUF, custom 49-state capture, verified 19B V1 normalization, streamed aggregate projection and pre-connector [1,T,3840] features. The loader validates the aggregate shape and 29+29 AV connector tensor counts.
 
-### B1 — Conditioning interface and ComfyUI node
-Implemented; real-checkpoint execution pending. LTX2AVTextConnectors uses ComfyUI's official Embeddings1DConnector for both 2-block AV connectors. It validates exact state-dict keys, shapes and BF16 dtype, loads one modality at a time, runs both connectors sequentially on CUDA, and returns separate video/audio contexts plus the binary mask.
-Gate: run the real connector checkpoint in ComfyUI; confirm both contexts are finite BF16 tensors with matching sequence length and mask.
+### B1 — AV text connectors
+Implemented and user-tested on GTX 1650: official ComfyUI Embeddings1DConnector for both modalities. Exact state-dict keys, shapes and BF16 dtype are checked; each connector runs sequentially using local PyTorch SDPA in FP16 on sm75 and returns CPU BF16 contexts plus a boolean validity mask. Both contexts passed finite checks with shape [1,1024,3840].
 
-### B2 — Clean package and checkpoint config
+### B2 — Standard ComfyUI CONDITIONING
+Implemented: concatenate video and audio contexts on the last dimension and package the result as standard [[context, {"attention_mask": mask}]] CONDITIONING. Runtime checks validate shapes, mask dtype/alignment and finite values.
+Gate: user-run ComfyUI test confirms the node emits CONDITIONING and downstream LTX-2 model accepts the context and mask.
+
+### B3 — Clean package and checkpoint config
 Create isolated package configuration, exact target checkpoint tensor-name/shape/quant validation and import checks.
-Gate: clean ComfyUI import and exact checkpoint manifest validation.
 
-### B3 — GGUF loader and linear backend
+### B4 — GGUF loader and linear backend
 Reuse proven reader/kernels only after source inspection. Support actual tensor types, bias handling and CUDA execution; no silent CPU fallback.
 Gate: selected block weights load and projections match accepted CUDA reference tolerances.
 
-### B4 — Complete AV transformer block
+### B5 — Complete AV transformer block
 Implement official ComfyUI LTXAV semantics using the exact tensor map: video/audio self-attention, both text cross-attention paths, both AV exchange paths, AdaLN/gates/residuals, both FFNs, masks and RoPE.
 Gate: exact stage order and shapes; all required weights present; stage comparisons pass.
 
-### B5 — All 48 transformer blocks with streamed weight offload
+### B6 — All 48 transformer blocks with streamed weight offload
 Execute blocks in configurable groups, keeping only the active group resident on CUDA where possible. Preserve video/audio activations across groups and offload completed weights deterministically.
 Gate: full forward completes with finite, reproducible outputs and bounded VRAM use.
 
-### B6 — Real video/audio latent path and distilled sampler
+### B7 — Real video/audio latent path and distilled sampler
 Implement patchifier/unpatchifier, positional IDs, latent layouts, VAE integration, real encoded latent input, distilled schedule and guidance.
 Gate: real latents and validated text conditioning traverse the model and decode.
 
-### B7 — Beta hardening
+### B8 — Beta hardening
 ComfyUI UX, validation, caching, RAM/VRAM handling, profiling and regression tests for each claimed quantization.
 Gate: clean install, model load, prompt encoding, generation, decode and repeat-run regression pass.
 

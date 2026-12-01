@@ -1,5 +1,6 @@
 """ComfyUI nodes for the LTX-2 19B distilled beta text path."""
 from __future__ import annotations
+from .conditioning import build_av_conditioning
 from .connectors import encode_av_contexts
 from .gemma_encoder import encode_features,load_gemma
 
@@ -54,16 +55,33 @@ class LTX2AVTextConnectors:
     CATEGORY="LTX-2 Beta/Text"
     def apply(self,gemma_encoder,projected_features,attention_mask):
         video,audio,mask=encode_av_contexts(gemma_encoder,projected_features,attention_mask)
-        print("[LTX-2 BETA B1] AV contexts ready | "+f"video={tuple(video.shape)} | audio={tuple(audio.shape)} | mask={tuple(mask.shape)} | dtype={video.dtype} | finite=True")
+        print("[LTX-2 BETA B1.2] AV contexts ready | "+f"video={tuple(video.shape)} | audio={tuple(audio.shape)} | mask={tuple(mask.shape)} | dtype={video.dtype} | finite=True")
         return (video,audio,mask)
+
+class LTX2BuildConditioning:
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {"required":{
+            "video_context":("LTX2_VIDEO_CONTEXT",),
+            "audio_context":("LTX2_AUDIO_CONTEXT",),
+            "attention_mask":("LTX2_ATTENTION_MASK",),
+        }}
+    RETURN_TYPES=("CONDITIONING",)
+    RETURN_NAMES=("conditioning",)
+    FUNCTION="build"
+    CATEGORY="LTX-2 Beta/Text"
+    def build(self,video_context,audio_context,attention_mask):
+        return (build_av_conditioning(video_context,audio_context,attention_mask),)
 
 NODE_CLASS_MAPPINGS={
     "LTX2GemmaGGUFLoader":LTX2GemmaGGUFLoader,
     "LTX2GemmaPromptFeatures":LTX2GemmaPromptFeatures,
     "LTX2AVTextConnectors":LTX2AVTextConnectors,
+    "LTX2BuildConditioning":LTX2BuildConditioning,
 }
 NODE_DISPLAY_NAME_MAPPINGS={
     "LTX2GemmaGGUFLoader":"LTX-2 Beta: Gemma GGUF Loader",
     "LTX2GemmaPromptFeatures":"LTX-2 Beta: Gemma Prompt Features",
     "LTX2AVTextConnectors":"LTX-2 Beta: AV Text Connectors",
+    "LTX2BuildConditioning":"LTX-2 Beta: Build CONDITIONING",
 }
