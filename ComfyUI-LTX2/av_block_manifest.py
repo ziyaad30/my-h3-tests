@@ -55,13 +55,14 @@ def _av_block_manifest(reader, selected_block=10):
         paths = [f"{module}.{part}.{suffix}" for part in ("to_q", "to_k", "to_v")
                  for suffix in ("weight", "bias")]
         paths += [f"{module}.to_out.0.{suffix}" for suffix in ("weight", "bias")]
-        paths += [f"{module}.{side}_norm.weight" for side in ("q", "k")]
         required.extend((module, path) for path in paths)
-        coverage = sum(
-            all(path in block for path in paths)
-            for block in blocks.values()
+        coverage = sum(all(path in block for path in paths) for block in blocks.values())
+        norm_paths = (f"{module}.q_norm.weight", f"{module}.k_norm.weight")
+        norm_coverage = sum(all(path in block for path in norm_paths) for block in blocks.values())
+        lines.append(
+            f"  {module}: Q/K/V/out projections+biases = {coverage}/{len(blocks)} blocks; "
+            f"Q/K norm tensors = {norm_coverage}/{len(blocks)} blocks"
         )
-        lines.append(f"  {module}: full Q/K/V/out + Q/K norm = {coverage}/{len(blocks)} blocks")
 
     for module in _FFN_MODULES:
         paths = [f"{module}.{layer}.{suffix}"
@@ -131,6 +132,7 @@ def _av_block_manifest(reader, selected_block=10):
     lines.extend([
         "",
         "SCOPE:",
+        "  Q/K norm coverage is reported separately; exact module usage follows the checkpoint inventory.",
         "  Reads GGUF header and tensor directory only; no tensor payloads are decoded.",
         "  Reports the exact checkpoint paths before implementation binds weights to modules.",
         "  Does not claim numerical validation or successful inference.",
