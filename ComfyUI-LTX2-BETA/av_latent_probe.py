@@ -1,0 +1,200 @@
+"""B5.1: real LTXAV latent patchify, checkpoint AdaLN and streamed blocks."""
+from __future__ import annotations
+import gc, os, time
+import torch
+import torch.nn.functional as F
+from .av_block import AUDIO_DIM, CAPTION_DIM, VIDEO_DIM, GGUFBlockWeights, _resolve_gguf, _rope
+from .gguf_reader import GGUFReader
+
+
+def _samples(latent, label, rank, channels):
+    if not isinstance(latent, dict) or "samples" not in latent:
+        raise TypeError(f"{label} must be a ComfyUI LATENT dictionary with samples")
+    x = latent["samples"]
+    if not isinstance(x, torch.Tensor) or x.ndim != rank or x.shape[1] != channels:
+        raise ValueError(f"{label}.samples must be rank {rank} with {channels} channels")
+    if not torch.isfinite(x).all():
+        raise ValueError(f"{label}.samples contains NaN or Inf")
+    return x
+
+
+def _adaln(weights, prefix, t, width, count, multiplier=1000.0):
+    from comfy.ldm.lightricks.model import get_timestep_embedding
+    b = t.shape[0]
+    t = t.reshape(b, -1) * multiplier
+    emb = get_timestep_embedding(t.flatten(), 256, flip_sin_to_cos=True,
+                                 downscale_freq_shift=0.0, scale=1.0).to("cuda", torch.float32)
+    h = weights.global_linear(f"{prefix}.emb.timestep_embedder.linear_1.weight", emb, 256, width)
+    h = F.silu(h)
+    h = weights.global_linear(f"{prefix}.emb.timestep_embedder.linear_2.weight", h, width, width)
+    h = F.silu(h)
+    y = weights.global_linear(f"{prefix}.linear.weight", h, width, count * width)
+    del emb, h
+    return y.reshape(b, -1, count, width)
+
+
+def _expand(x, n):
+    if x.shape[1] == n:
+        return x.contiguous()
+    if x.shape[1] != 1:
+        raise ValueError(f"Cannot expand {x.shape[1]} AdaLN timestep(s) to {n} tokens")
+    return x.expand(-1, n, -1, -1).contiguous()
+
+
+def _make_modulation(w, b, nv, na, t):
+    tv = torch.full((b, 1), float(t), device="cuda", dtype=torch.float32)
+    ta = tv
+    m = {
+        "video_timestep": _adaln(w, "adaln_single", tv, VIDEO_DIM, 6),
+        "audio_timestep": _adaln(w, "audio_adaln_single", ta, AUDIO_DIM, 6),
+        "video_cross_scale_shift": _adaln(w, "av_ca_video_scale_shift_adaln_single", tv, VIDEO_DIM, 4),
+        "audio_cross_scale_shift": _adaln(w, "av_ca_audio_scale_shift_adaln_single", ta, AUDIO_DIM, 4),
+        "video_cross_gate": _adaln(w, "av_ca_a2v_gate_adaln_single", tv, VIDEO_DIM, 1, 1.0),
+        "audio_cross_gate": _adaln(w, "av_ca_v2a_gate_adaln_single", ta, AUDIO_DIM, 1, 1.0),
+    }
+    for key, n in (("video_timestep",nv),("video_cross_scale_shift",nv),("video_cross_gate",nv),
+                   ("audio_timestep",na),("audio_cross_scale_shift",na),("audio_cross_gate",na)):
+        m[key] = _expand(m[key], n)
+    return m
+
+
+def _patchify(v, a, causal):
+    from comfy.ldm.lightricks.symmetric_patchifier import AudioPatchifier, SymmetricPatchifier, latent_to_pixel_coords
+    vp = SymmetricPatchifier(1, start_end=True)
+    vt, vc = vp.patchify(v)
+    vc = latent_to_pixel_coords(vc, (8,32,32), causal_fix=bool(causal))
+    ap = AudioPatchifier(1, start_end=True)
+    at, ac = ap.patchify(a)
+    return vt, at, vc, ac
+
+
+def run_b51(checkpoint, video_latent, audio_latent, video_context, audio_context,
+            attention_mask, block_start, block_count, blocks_per_chunk,
+            timestep, frame_rate, causal_temporal_positioning):
+    if not torch.cuda.is_available():
+        raise RuntimeError("B5.1 requires CUDA; CPU fallback is disabled")
+    if not (0 <= block_start < 48 and 1 <= block_count <= 48 and block_start + block_count <= 48):
+        raise ValueError("Block range must fit inside 0..47")
+    if not 1 <= blocks_per_chunk <= 48 or not 0.0 <= timestep <= 1.0 or frame_rate <= 0:
+        raise ValueError("Invalid cache interval, normalized timestep [0,1], or frame rate")
+
+    path = _resolve_gguf(checkpoint)
+    reader = GGUFReader(path)
+    vlat = _samples(video_latent, "video_latent", 5, 128)
+    alat = _samples(audio_latent, "audio_latent", 4, 8)
+    if alat.shape[-1] != 16 or alat.shape[0] != vlat.shape[0]:
+        raise ValueError(f"Audio latent must be [B,8,T,16] with matching batch; got {tuple(alat.shape)}")
+    b = vlat.shape[0]
+    if video_context.ndim != 3 or audio_context.shape != video_context.shape or video_context.shape[-1] != CAPTION_DIM:
+        raise ValueError("Connector contexts must have matching [B,T,3840] shapes")
+    if video_context.shape[0] != b or attention_mask.shape != video_context.shape[:2] or attention_mask.dtype != torch.bool:
+        raise ValueError("Connector context batch or attention mask shape mismatch")
+
+    torch.cuda.reset_peak_memory_stats()
+    started = time.perf_counter()
+    vt, at, vc, ac = _patchify(vlat, alat, causal_temporal_positioning)
+    vt, at = vt.to("cuda", torch.float32).contiguous(), at.to("cuda", torch.float32).contiguous()
+    vc, ac = vc.to("cuda", torch.float32), ac.to("cuda", torch.float32)
+    nv, na = vt.shape[1], at.shape[1]
+    if vt.shape[-1] != 128 or at.shape[-1] != 128:
+        raise ValueError(f"Expected 128-wide patches, got video={vt.shape[-1]} audio={at.shape[-1]}")
+
+    # One GGUF matrix at a time; only the currently executing block is resident.
+    first = GGUFBlockWeights(reader, block_start)
+    video = first.global_linear("patchify_proj.weight", vt, 128, VIDEO_DIM)
+    audio = first.global_linear("audio_patchify_proj.weight", at, 128, AUDIO_DIM)
+    vctx = video_context.to("cuda", torch.float32).contiguous()
+    actx = audio_context.to("cuda", torch.float32).contiguous()
+    vctx = first.global_linear("caption_projection.linear_1.weight", vctx, CAPTION_DIM, VIDEO_DIM)
+    vctx = F.gelu(vctx, approximate="tanh")
+    vctx = first.global_linear("caption_projection.linear_2.weight", vctx, VIDEO_DIM, VIDEO_DIM)
+    actx = first.global_linear("audio_caption_projection.linear_1.weight", actx, CAPTION_DIM, AUDIO_DIM)
+    actx = F.gelu(actx, approximate="tanh")
+    actx = first.global_linear("audio_caption_projection.linear_2.weight", actx, AUDIO_DIM, AUDIO_DIM)
+    mask = attention_mask.to("cuda").view(b,1,1,-1).contiguous()
+    modulation = _make_modulation(first, b, nv, na, timestep)
+
+    # Coordinates are the actual start/end coordinates returned by ComfyUI patchifiers.
+    vpe = _rope(vc, VIDEO_DIM, 32, [20,2048,2048])
+    ape = _rope(ac, AUDIO_DIM, 32, [20])
+    vcross = _rope(vc[:,0:1] / float(frame_rate), 64, 32, [20])
+    across = _rope(ac, 64, 32, [20])
+    del vt, at, vlat, alat
+    torch.cuda.empty_cache()
+
+    vo, ao = video, audio
+    counts, clear_count, block_ids = {}, 0, []
+    with torch.inference_mode():
+        for i in range(block_count):
+            idx = block_start + i
+            bw = first if i == 0 else GGUFBlockWeights(reader, idx)
+            vo, ao = bw.forward(vo, ao, vctx, actx, mask, vpe, ape, vcross, across, modulation=modulation)
+            for kind, count in bw.quant_counts.items():
+                counts[kind] = counts.get(kind, 0) + count
+            block_ids.append(idx)
+            del bw
+            if (i + 1) % blocks_per_chunk == 0 or i + 1 == block_count:
+                torch.cuda.synchronize()
+                gc.collect()
+                torch.cuda.empty_cache()
+                clear_count += 1
+
+    torch.cuda.synchronize()
+    if not torch.isfinite(vo).all() or not torch.isfinite(ao).all():
+        raise RuntimeError("B5.1 produced NaN or Inf")
+    elapsed = (time.perf_counter()-started)*1000
+    peak = torch.cuda.max_memory_allocated()/(1024**2)
+    quant = ", ".join(f"{k}={v}" for k,v in sorted(counts.items()))
+    report = "\n".join([
+        "TEST B5.1 | real latent patchify + checkpoint AdaLN + streamed AV blocks",
+        f"CHECKPOINT: {os.path.basename(path)}",
+        f"BLOCK RANGE: {block_ids[0]}..{block_ids[-1]} | executed={len(block_ids)}/48",
+        f"STREAMING: one block loaded at a time | CUDA cache clear every {blocks_per_chunk} block(s) | clears={clear_count}",
+        f"VIDEO LATENT: {tuple(video_latent['samples'].shape)} -> {nv}x128 -> {tuple(vo.shape)}",
+        f"AUDIO LATENT: {tuple(audio_latent['samples'].shape)} -> {na}x128 -> {tuple(ao.shape)}",
+        f"TEXT: video={tuple(vctx.shape)} | audio={tuple(actx.shape)} | mask={tuple(attention_mask.shape)}",
+        f"TIMESTEP: {timestep:.6g} normalized | LTX multiplier=1000 | AdaLN 6+6; AV cross 4+1+4+1",
+        f"RoPE: actual latent-derived start/end coordinates | FPS={frame_rate:g} | causal={bool(causal_temporal_positioning)}",
+        f"REAL PROJECTIONS: {sum(counts.values())} | formats: {quant}",
+        f"VIDEO OUTPUT: {tuple(vo.shape)} | finite=True | RMS={vo.square().mean().sqrt().item():.7g}",
+        f"AUDIO OUTPUT: {tuple(ao.shape)} | finite=True | RMS={ao.square().mean().sqrt().item():.7g}",
+        f"TOTAL B5.1 TIME: {elapsed:.3f} ms | CUDA PEAK ALLOCATED: {peak:.1f} MiB",
+        "RESULT: EXECUTED | target-GPU numerical validation pending",
+        "SCOPE: real ComfyUI LATENT inputs and checkpoint patchify/AdaLN/caption/block weights; no sampler, final output projection, VAE decode or generation.",
+    ])
+    print(f"[LTX-2 BETA B5.1] blocks={len(block_ids)} | video={nv} | audio={na} | t={timestep:.4f} | total={elapsed:.1f}ms")
+    del first, reader, vctx, actx, mask, modulation, vo, ao, vpe, ape, vcross, across
+    gc.collect()
+    torch.cuda.empty_cache()
+    return report
+
+
+class LTX2AVLatentBlockProbe:
+    @classmethod
+    def INPUT_TYPES(cls):
+        from .dense_probe import _gguf_file_choices
+        choices = _gguf_file_choices() or ["<no GGUF files found in diffusion_models>"]
+        return {"required": {
+            "checkpoint": (choices,), "video_latent": ("LATENT",), "audio_latent": ("LATENT",),
+            "video_context": ("LTX2_VIDEO_CONTEXT",), "audio_context": ("LTX2_AUDIO_CONTEXT",),
+            "attention_mask": ("LTX2_ATTENTION_MASK",),
+            "block_start": ("INT", {"default":10,"min":0,"max":47}),
+            "block_count": ("INT", {"default":1,"min":1,"max":48}),
+            "blocks_per_chunk": ("INT", {"default":1,"min":1,"max":48}),
+            "timestep": ("FLOAT", {"default":0.5,"min":0.0,"max":1.0,"step":0.01}),
+            "frame_rate": ("FLOAT", {"default":24.0,"min":1.0,"max":120.0,"step":1.0}),
+            "causal_temporal_positioning": ("BOOLEAN", {"default":False}),
+        }}
+    RETURN_TYPES = ("STRING",)
+    RETURN_NAMES = ("report",)
+    FUNCTION = "run"
+    CATEGORY = "LTX-2 Beta/Diagnostics"
+    OUTPUT_NODE = True
+
+    def run(self, checkpoint, video_latent, audio_latent, video_context, audio_context,
+            attention_mask, block_start, block_count, blocks_per_chunk, timestep,
+            frame_rate, causal_temporal_positioning):
+        report = run_b51(checkpoint, video_latent, audio_latent, video_context, audio_context,
+                         attention_mask, block_start, block_count, blocks_per_chunk,
+                         timestep, frame_rate, causal_temporal_positioning)
+        return {"ui":{"text":[report]},"result":(report,)}
