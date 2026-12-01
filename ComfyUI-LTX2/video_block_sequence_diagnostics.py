@@ -115,7 +115,7 @@ def _real_video_block_path_report(reader, sample_type):
                 for k,v in biases.items()}
     norm_gpu = {k: torch.from_numpy(v.copy()).to(device=device,dtype=torch.float32)
                 for k,v in norms.items()}
-    heads, head_dim, context_tokens = 32, 128, 5
+    heads, head_dim, context_tokens = 32, 128, 32
     timestep = np.float32(500.0)
     lines = [
         f"FILE: {os.path.basename(reader.path)}",
@@ -126,7 +126,7 @@ def _real_video_block_path_report(reader, sample_type):
         "BLOCK ORDER: self-attention -> text cross-attention -> FFN",
         "CROSS-ATTENTION MODE: direct post-self-attention RMSNorm + attention + residual",
         "SCALE_SHIFT_TABLE: six groups; no cross-attention AdaLN groups in this checkpoint table",
-        "TEXT CONTEXT: 5 deterministic synthetic vectors, already in 4096D context space",
+        "TEXT CONTEXT: 32 deterministic synthetic vectors, already in 4096D context space",
         "ROPE: split 3-axis video RoPE on self-attention Q/K only; none on text cross-attention",
         "",
     ]
@@ -260,17 +260,23 @@ def _real_video_block_path_report(reader, sample_type):
             ("FFN OUTPUT",ff_out_g,ff_out),
             ("FINAL VIDEO BLOCK OUTPUT",final_g,final_cpu),
         ]
-        lines.append(f"VIDEO TOKEN COUNT: {token_count} | TEXT CONTEXT TOKENS: {context_tokens}")
+        stage_results = []
         for label,actual,expected in comparisons:
             actual_np=actual.detach().cpu().numpy()
             diff=float(np.max(np.abs(actual_np-expected)))
             passed=bool(np.allclose(actual_np,expected,rtol=1e-4,atol=1e-4))
-            lines.extend([f"{label} MAX ABS DIFFERENCE (GPU vs CPU): {diff:.9g}",
-                          f"{label} COMPARISON: {'PASS' if passed else 'FAIL'}"])
+            stage_results.append((label,diff,passed))
             if not passed: failures.append(f"{token_count} tokens: {label}")
-        lines.append("COMPARISON TOLERANCE: rtol=1e-4, atol=1e-4")
-        lines.append("TOKEN RESULT: "+("FAIL" if any(x.startswith(f"{token_count} tokens:") for x in failures) else "PASS"))
-        lines.append("")
+        worst_label,worst_diff,_=max(stage_results,key=lambda item:item[1])
+        failed_labels=[label for label,_,passed in stage_results if not passed]
+        lines.append(
+            f"SUMMARY | VIDEO TOKENS: {token_count} | TEXT TOKENS: {context_tokens} | "
+            f"RESULT: {'FAIL' if failed_labels else 'PASS'} | "
+            f"WORST: {worst_label} {worst_diff:.6g} | "
+            f"FAILED STAGES: {len(failed_labels)}/{len(stage_results)}"
+        )
+        if failed_labels:
+            lines.append("FAILED: "+", ".join(failed_labels))
 
     lines.extend([
         "VALIDATION SCOPE:",
@@ -305,5 +311,5 @@ class LTX2IntegratedVideoBlockSequenceCheck(LTX2GGUFInspect):
             raise FileNotFoundError("No .gguf files were found in ComfyUI's diffusion-model folders.")
         reader=GGUFReader(_resolve_diffusion_gguf(checkpoint))
         report=_real_video_block_path_report(reader,sample_type)
-        print(f"[LTX-2 TEST 033] {sample_type} integrated video block path passed")
+        print(f"[LTX-2 TEST 033] {sample_type} integrated video block sequence check completed")
         return {"ui":{"text":[report]},"result":(report,)}
