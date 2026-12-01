@@ -94,3 +94,8 @@ Added `LTX2FullAVForwardProbe`, a fixed full-range wrapper around the existing s
 ### B6.1 — Per-block activation stability trace
 
 The shared B5.1/B6 streamed loop now uses `comfy.utils.ProgressBar` and updates it after every transformer block. It also reports video and audio RMS after each block. Re-run the B6 node to capture the trace. The goal is to identify whether audio activation magnitude grows gradually or spikes at a particular block before implementing the output head and sampler.
+
+
+### B6.1 — Audio activation sub-stage trace
+
+The B6 trace showed audio RMS rising sharply between blocks 3 and 4 and remaining above 1,200 for much of the stack. The streamed block now records audio RMS after audio self-attention, audio text cross-attention, video-to-audio cross-attention, and audio FFN, while retaining the per-block progress bar. It also prints the exact GGUF FFN projection and output tensor dimensions. This is an instrumentation-only update: no model math has been changed. Re-run B6 to identify the first sub-stage responsible before modifying FFN or attention behavior.
