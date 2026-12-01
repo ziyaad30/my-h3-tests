@@ -116,6 +116,48 @@ def _real_video_block_long_sequence_report(reader, sample_type, positions_overri
             reader, specs[key][0], layers[key], decoder_map[quant_types[key]], x, biases[key]
         )
 
+    def cuda_dense_checkpoint_projection(key, input_gpu):
+        """Test 048: independent CUDA dense GEMM using gguf-py-decoded FP32 weights."""
+        layer = layers[key]
+        entry = next((item for item in reader.tensors if item[0] == specs[key][0]), None)
+        if entry is None:
+            raise KeyError(f"Missing GGUF projection tensor: {specs[key][0]}")
+        absolute_offset = reader.data_offset + int(entry[3])
+        rows, columns = layer.out_features, layer.in_features
+        blocks_per_row = layer.blocks_per_row
+        total_blocks = rows * blocks_per_row
+        projected = torch.empty(
+            (input_gpu.shape[0], rows), device=input_gpu.device, dtype=torch.float32
+        )
+        decoder = decoder_map[quant_types[key]]
+        old_tf32 = torch.backends.cuda.matmul.allow_tf32
+        torch.backends.cuda.matmul.allow_tf32 = False
+        try:
+            with open(reader.path, "rb") as handle:
+                for first_block in range(0, total_blocks, 4096):
+                    count = min(4096, total_blocks - first_block)
+                    if count % blocks_per_row:
+                        raise ValueError("Test 048 reference chunk is not row-aligned.")
+                    handle.seek(absolute_offset + first_block * layer.block_bytes)
+                    raw_bytes = handle.read(count * layer.block_bytes)
+                    if len(raw_bytes) != count * layer.block_bytes:
+                        raise ValueError(f"Short read while decoding {specs[key][0]}.")
+                    raw = np.frombuffer(raw_bytes, dtype=np.uint8).reshape(count, layer.block_bytes)
+                    decoded = decoder.dequantize_blocks(raw).reshape(-1, columns).astype(
+                        np.float32, copy=False
+                    )
+                    first_row = first_block // blocks_per_row
+                    decoded_gpu = torch.from_numpy(decoded.copy()).to(
+                        device=input_gpu.device, dtype=torch.float32
+                    )
+                    projected[:, first_row:first_row + decoded.shape[0]] = torch.matmul(
+                        input_gpu, decoded_gpu.T
+                    )
+        finally:
+            torch.backends.cuda.matmul.allow_tf32 = old_tf32
+        projected.add_(bias_gpu[key])
+        return projected
+
     bias_gpu = {k: torch.from_numpy(v.copy()).to(device=device,dtype=torch.float32)
                 for k,v in biases.items()}
     norm_gpu = {k: torch.from_numpy(v.copy()).to(device=device,dtype=torch.float32)
@@ -260,6 +302,25 @@ def _real_video_block_long_sequence_report(reader, sample_type, positions_overri
         tiled_delta=np.abs(ff_out_tiled_np-ff_out_cpu_np)
         base_delta=np.abs(ff_out_base_np-ff_out_cpu_np)
         if np.any(base_delta > (np.float32(1e-4)+np.float32(1e-4)*np.abs(ff_out_cpu_np))):
+            # Test 048 separates the custom K-quant kernel from CPU BLAS
+            # accumulation by using gguf-py decoded FP32 weights with CUDA GEMM.
+            ff_out_dense_g=cuda_dense_checkpoint_projection("FF.OUT",ff_act_g)
+            ff_out_dense_np=ff_out_dense_g.detach().cpu().numpy()
+            dense_delta=np.abs(ff_out_dense_np-ff_out_cpu_np)
+            dense_vs_triton=np.abs(ff_out_dense_np-ff_out_base_np)
+            dense_tol=np.float32(1e-4)+np.float32(1e-4)*np.abs(ff_out_cpu_np)
+            dense_ratio=dense_delta.astype(np.float64)/dense_tol.astype(np.float64)
+            dense_idx=np.unravel_index(int(np.argmax(dense_ratio)),dense_ratio.shape)
+            lines.append(
+                f"TEST 048 FFN OUT CUDA DENSE REFERENCE | TOKENS: {token_count} | "
+                f"CUDA_DENSE_MAX_ABS_VS_CPU: {float(dense_delta.max()):.9g} | "
+                f"CUDA_DENSE_OVER_TOL: {int(np.count_nonzero(dense_ratio>1.0))}/{dense_delta.size} | "
+                f"CUDA_DENSE_MAX_ABS_VS_TRITON: {float(dense_vs_triton.max()):.9g} | "
+                f"WORST_RATIO_INDEX: {dense_idx} | "
+                f"CUDA_DENSE: {float(ff_out_dense_np[dense_idx]):.9g} | "
+                f"CPU_NUMPY: {float(ff_out_cpu_np[dense_idx]):.9g} | "
+                f"TRITON: {float(ff_out_base_np[dense_idx]):.9g}"
+            )
             tiled_ratio=tiled_delta.astype(np.float64)/(np.float32(1e-4)+np.float32(1e-4)*np.abs(ff_out_cpu_np)).astype(np.float64)
             tiled_idx=np.unravel_index(int(np.argmax(tiled_ratio)),tiled_ratio.shape)
             lines.append(
