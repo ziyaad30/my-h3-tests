@@ -23,6 +23,7 @@ from .quant_linear import (
     LTX2RealQProjectionNormCheck,
     LTX2RealQKRoPECheck,
 )
+from .attention_diagnostics import LTX2RealVideoSelfAttentionCheck
 from .triton_kquant import (
     LTX2FusedKQuantTritonMatVec,
     LTX2FusedKQuantTritonBatchedLinear,
@@ -55,6 +56,7 @@ NODE_CLASS_MAPPINGS = {
     "LTX2KQuantLinearIntegrationCheck": LTX2KQuantLinearIntegrationCheck,
     "LTX2RealQProjectionNormCheck": LTX2RealQProjectionNormCheck,
     "LTX2RealQKRoPECheck": LTX2RealQKRoPECheck,
+    "LTX2RealVideoSelfAttentionCheck": LTX2RealVideoSelfAttentionCheck,
 }
 
 NODE_DISPLAY_NAME_MAPPINGS = {
@@ -81,4 +83,5 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     "LTX2KQuantLinearIntegrationCheck": "LTX-2 Reusable K-Quant Linear Check (Test 021)",
     "LTX2RealQProjectionNormCheck": "LTX-2 Real Q Projection + RMSNorm Check (Test 022)",
     "LTX2RealQKRoPECheck": "LTX-2 Real Q/K + RMSNorm + RoPE Check (Test 023)",
+    "LTX2RealVideoSelfAttentionCheck": "LTX-2 Real Video Self-Attention Check (Test 024)",
 }
