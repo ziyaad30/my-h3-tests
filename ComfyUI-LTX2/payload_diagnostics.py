@@ -498,7 +498,7 @@ def _kquant_full_tensor_compare_report(reader, sample_type, chunk_blocks=256):
         "  is performed; this does not validate transformer execution.",
     ]
     if not passed:
-        raise ValueError("\\n".join(lines))
+        raise ValueError("\n".join(lines))
     return "\\n".join(lines)
 
 
@@ -627,7 +627,7 @@ def _kquant_streaming_matvec_report(reader, sample_type, chunk_blocks=256):
         "  it does not validate a custom GPU kernel or transformer execution.",
     ]
     if not passed:
-        raise ValueError("\\n".join(lines))
+        raise ValueError("\n".join(lines))
     return "\\n".join(lines)
 
 
