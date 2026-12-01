@@ -454,3 +454,323 @@ class LTX2RealQProjectionNormCheck(LTX2GGUFInspect):
         report = _real_q_projection_norm_report(reader, sample_type)
         print(f"[LTX-2 TEST 022] {sample_type} real Q projection and RMSNorm passed")
         return {"ui": {"text": [report]}, "result": (report,)}
+
+
+def _ltx2_video_rope_torch(input_tensor, positions):
+    """Apply the upstream LTX-2 split 3-axis video RoPE to [1, tokens, 4096]."""
+    import math
+    import torch
+
+    inner_dim = int(input_tensor.shape[-1])
+    heads = 32
+    head_dim = inner_dim // heads
+    max_pos = (20.0, 2048.0, 2048.0)
+    theta = 10000.0
+    n_pos_dims = 3
+    indices = theta ** torch.linspace(
+        math.log(1.0, theta),
+        math.log(theta, theta),
+        inner_dim // (2 * n_pos_dims),
+        dtype=torch.float32,
+    )
+    indices = indices.to(device=positions.device, dtype=torch.float32)
+
+    # LTX-2's use_middle_indices_grid=True: each [start, end] pair becomes
+    # its midpoint before normalization to the temporal / height / width grid.
+    position_midpoints = positions.mean(dim=-1)
+    fractional = torch.stack(
+        (
+            position_midpoints[..., 0] / max_pos[0],
+            position_midpoints[..., 1] / max_pos[1],
+            position_midpoints[..., 2] / max_pos[2],
+        ),
+        dim=-1,
+    )
+    freqs = (
+        indices * (fractional.unsqueeze(-1) * 2.0 - 1.0)
+    ).transpose(-1, -2).flatten(2)
+
+    cos_freq = freqs.cos()
+    sin_freq = freqs.sin()
+    pad_size = inner_dim // 2 - cos_freq.shape[-1]
+    if pad_size < 0:
+        raise ValueError(f"RoPE frequency width {cos_freq.shape[-1]} exceeds {inner_dim // 2}.")
+    if pad_size:
+        cos_freq = torch.cat((torch.ones_like(cos_freq[..., :pad_size]), cos_freq), dim=-1)
+        sin_freq = torch.cat((torch.zeros_like(sin_freq[..., :pad_size]), sin_freq), dim=-1)
+
+    batch, tokens = input_tensor.shape[:2]
+    cos_freq = cos_freq.reshape(batch, tokens, heads, -1).transpose(1, 2)
+    sin_freq = sin_freq.reshape(batch, tokens, heads, -1).transpose(1, 2)
+
+    values = input_tensor.reshape(batch, tokens, heads, head_dim).transpose(1, 2)
+    first, second = values[..., : head_dim // 2], values[..., head_dim // 2 :]
+    rotated = torch.cat(
+        (
+            first * cos_freq - second * sin_freq,
+            second * cos_freq + first * sin_freq,
+        ),
+        dim=-1,
+    )
+    return rotated.transpose(1, 2).contiguous().reshape(batch, tokens, inner_dim)
+
+
+def _ltx2_video_rope_numpy(input_tensor, positions):
+    """Independent NumPy implementation of LTX-2 split 3-axis video RoPE."""
+    import math
+    import numpy as np
+
+    inner_dim = int(input_tensor.shape[-1])
+    heads = 32
+    head_dim = inner_dim // heads
+    max_pos = np.asarray((20.0, 2048.0, 2048.0), dtype=np.float32)
+    theta = 10000.0
+    exponents = np.linspace(
+        math.log(1.0, theta),
+        math.log(theta, theta),
+        inner_dim // 6,
+        dtype=np.float32,
+    )
+    indices = np.power(np.float32(theta), exponents).astype(np.float32, copy=False)
+
+    position_midpoints = positions.mean(axis=-1)
+    fractional = position_midpoints / max_pos[None, None, :]
+    freqs = (
+        indices[None, None, None, :]
+        * (fractional[..., None] * np.float32(2.0) - np.float32(1.0))
+    ).transpose(0, 1, 3, 2).reshape(1, input_tensor.shape[1], -1)
+
+    cos_freq = np.cos(freqs).astype(np.float32, copy=False)
+    sin_freq = np.sin(freqs).astype(np.float32, copy=False)
+    pad_size = inner_dim // 2 - cos_freq.shape[-1]
+    if pad_size < 0:
+        raise ValueError(f"RoPE frequency width {cos_freq.shape[-1]} exceeds {inner_dim // 2}.")
+    if pad_size:
+        cos_freq = np.concatenate(
+            (np.ones_like(cos_freq[..., :pad_size]), cos_freq), axis=-1
+        )
+        sin_freq = np.concatenate(
+            (np.zeros_like(sin_freq[..., :pad_size]), sin_freq), axis=-1
+        )
+
+    tokens = input_tensor.shape[1]
+    cos_freq = cos_freq.reshape(1, tokens, heads, -1).transpose(0, 2, 1, 3)
+    sin_freq = sin_freq.reshape(1, tokens, heads, -1).transpose(0, 2, 1, 3)
+    values = input_tensor.reshape(1, tokens, heads, head_dim).transpose(0, 2, 1, 3)
+    first, second = values[..., : head_dim // 2], values[..., head_dim // 2 :]
+    rotated = np.concatenate(
+        (
+            first * cos_freq - second * sin_freq,
+            second * cos_freq + first * sin_freq,
+        ),
+        axis=-1,
+    )
+    return rotated.transpose(0, 2, 1, 3).reshape(1, tokens, inner_dim)
+
+
+def _ltx2_numpy_checkpoint_projection(reader, tensor_name, layer, decoder, input_cpu, bias):
+    """Decode one GGUF matrix in bounded row chunks and project on CPU with NumPy."""
+    import numpy as np
+
+    entry = next((item for item in reader.tensors if item[0] == tensor_name), None)
+    if entry is None:
+        raise KeyError(f"Missing GGUF projection tensor: {tensor_name}")
+    absolute_offset = reader.data_offset + int(entry[3])
+    rows, columns = layer.out_features, layer.in_features
+    blocks_per_row = layer.blocks_per_row
+    total_blocks = rows * blocks_per_row
+    projected = np.empty((input_cpu.shape[0], rows), dtype=np.float32)
+
+    with open(reader.path, "rb") as handle:
+        for first_block in range(0, total_blocks, 4096):
+            count = min(4096, total_blocks - first_block)
+            if count % blocks_per_row:
+                raise ValueError("Reference chunk is not aligned to complete matrix rows.")
+            handle.seek(absolute_offset + first_block * layer.block_bytes)
+            raw_bytes = handle.read(count * layer.block_bytes)
+            if len(raw_bytes) != count * layer.block_bytes:
+                raise ValueError(f"Short read while decoding {tensor_name}.")
+            raw = np.frombuffer(raw_bytes, dtype=np.uint8).reshape(count, layer.block_bytes)
+            decoded = decoder.dequantize_blocks(raw).reshape(-1, columns).astype(
+                np.float32, copy=False
+            )
+            first_row = first_block // blocks_per_row
+            projected[:, first_row:first_row + decoded.shape[0]] = input_cpu @ decoded.T
+
+    projected += bias[None, :]
+    return projected
+
+
+def _ltx2_rms_norm_numpy(values, weight, eps=1e-6):
+    import numpy as np
+
+    mean_square = np.mean(values * values, axis=-1, keepdims=True)
+    normalized = values * (1.0 / np.sqrt(mean_square + np.float32(eps)))
+    return normalized * weight[None, :]
+
+
+def _real_qk_rope_report(reader, sample_type):
+    """Validate real Q/K projections, full-width RMSNorm, and 3-axis video RoPE."""
+    import os
+    import numpy as np
+    import torch
+    from gguf.quants import Q3_K, Q5_K
+
+    if not torch.cuda.is_available():
+        raise RuntimeError("Test 023 requires CUDA; CPU fallback is disabled.")
+    decoder_map = {"Q3_K": (11, Q3_K), "Q5_K": (13, Q5_K)}
+    if sample_type not in decoder_map:
+        raise ValueError(f"Unsupported quantization type: {sample_type}")
+    _, decoder = decoder_map[sample_type]
+    block_id = 10 if sample_type == "Q3_K" else 0
+    prefix = f"transformer_blocks.{block_id}.attn1"
+
+    q_weight_name = prefix + ".to_q.weight"
+    q_bias_name = prefix + ".to_q.bias"
+    q_norm_name = prefix + ".q_norm.weight"
+    k_weight_name = prefix + ".to_k.weight"
+    k_bias_name = prefix + ".to_k.bias"
+    k_norm_name = prefix + ".k_norm.weight"
+
+    q_layer = LTX2KQuantLinear.from_gguf(reader, q_weight_name)
+    k_layer = LTX2KQuantLinear.from_gguf(reader, k_weight_name)
+    if (q_layer.in_features, q_layer.out_features) != (
+        k_layer.in_features, k_layer.out_features
+    ):
+        raise ValueError("Q and K projection dimensions do not match.")
+
+    q_bias, q_bias_type = _read_gguf_float_vector(reader, q_bias_name)
+    q_norm, q_norm_type = _read_gguf_float_vector(reader, q_norm_name)
+    k_bias, k_bias_type = _read_gguf_float_vector(reader, k_bias_name)
+    k_norm, k_norm_type = _read_gguf_float_vector(reader, k_norm_name)
+    expected = (q_layer.out_features,)
+    for name, values in (
+        (q_bias_name, q_bias), (q_norm_name, q_norm),
+        (k_bias_name, k_bias), (k_norm_name, k_norm),
+    ):
+        if values.shape != expected:
+            raise ValueError(f"Expected {name} shape {expected}, got {values.shape}.")
+
+    heads, head_dim = 32, 128
+    if q_layer.out_features != heads * head_dim:
+        raise ValueError(
+            f"Q/K projection width {q_layer.out_features} does not match {heads} x {head_dim}."
+        )
+
+    device = q_layer.packed_weights.device
+    q_bias_gpu = torch.from_numpy(q_bias.copy()).to(device=device, dtype=torch.float32)
+    q_norm_gpu = torch.from_numpy(q_norm.copy()).to(device=device, dtype=torch.float32)
+    k_bias_gpu = torch.from_numpy(k_bias.copy()).to(device=device, dtype=torch.float32)
+    k_norm_gpu = torch.from_numpy(k_norm.copy()).to(device=device, dtype=torch.float32)
+
+    lines = [
+        f"FILE: {os.path.basename(reader.path)}",
+        "TEST 023 | real Q/K projections + checkpoint RMSNorm + LTX-2 video RoPE",
+        f"QUANTIZATION: {sample_type}",
+        f"BLOCK: {block_id}",
+        f"Q WEIGHT: {q_weight_name} | {list(q_layer.gguf_dimensions)}",
+        f"Q BIAS: {q_bias_name} | {q_bias_type} | {list(q_bias.shape)}",
+        f"Q NORM: {q_norm_name} | {q_norm_type} | {list(q_norm.shape)}",
+        f"K WEIGHT: {k_weight_name} | {list(k_layer.gguf_dimensions)}",
+        f"K BIAS: {k_bias_name} | {k_bias_type} | {list(k_bias.shape)}",
+        f"K NORM: {k_norm_name} | {k_norm_type} | {list(k_norm.shape)}",
+        "HEAD CONFIG: 32 x 128",
+        "ROPE: split 3-axis video | theta 10000 | max_pos [20, 2048, 2048]",
+        "POSITION GRID: synthetic [t, y, x] ranges; midpoint indices enabled",
+        "RMSNORM EPSILON: 1e-6",
+        "",
+    ]
+
+    for token_count in (1, 4):
+        indices = np.arange(q_layer.in_features, dtype=np.float32)
+        input_cpu = np.stack([
+            np.sin(indices * np.float32(0.013 + i * 0.001))
+            + np.cos(indices * np.float32(0.007 + i * 0.0007))
+            for i in range(token_count)
+        ]).astype(np.float32, copy=False)
+
+        positions = np.empty((1, token_count, 3, 2), dtype=np.float32)
+        for i in range(token_count):
+            positions[0, i, 0] = (i * 2.0, i * 2.0 + 1.0)
+            positions[0, i, 1] = (16.0 + i * 4.0, 17.0 + i * 4.0)
+            positions[0, i, 2] = (32.0 + i * 8.0, 34.0 + i * 8.0)
+
+        input_gpu = torch.from_numpy(input_cpu.copy()).to(device=device)
+        positions_gpu = torch.from_numpy(positions.copy()).to(device=device)
+
+        q_projected_gpu = q_layer(input_gpu, bias=q_bias_gpu)
+        q_normed_gpu = torch.nn.functional.rms_norm(
+            q_projected_gpu, (q_layer.out_features,), weight=q_norm_gpu, eps=1e-6
+        )
+        q_actual = _ltx2_video_rope_torch(
+            q_normed_gpu.unsqueeze(0), positions_gpu
+        ).cpu().numpy()
+
+        k_projected_gpu = k_layer(input_gpu, bias=k_bias_gpu)
+        k_normed_gpu = torch.nn.functional.rms_norm(
+            k_projected_gpu, (k_layer.out_features,), weight=k_norm_gpu, eps=1e-6
+        )
+        k_actual = _ltx2_video_rope_torch(
+            k_normed_gpu.unsqueeze(0), positions_gpu
+        ).cpu().numpy()
+
+        q_projected_cpu = _ltx2_numpy_checkpoint_projection(
+            reader, q_weight_name, q_layer, decoder, input_cpu, q_bias
+        )
+        k_projected_cpu = _ltx2_numpy_checkpoint_projection(
+            reader, k_weight_name, k_layer, decoder, input_cpu, k_bias
+        )
+        q_normed_cpu = _ltx2_rms_norm_numpy(q_projected_cpu, q_norm)
+        k_normed_cpu = _ltx2_rms_norm_numpy(k_projected_cpu, k_norm)
+        q_reference = _ltx2_video_rope_numpy(q_normed_cpu[None, ...], positions)
+        k_reference = _ltx2_video_rope_numpy(k_normed_cpu[None, ...], positions)
+
+        for label, actual, reference, layer in (
+            ("Q", q_actual, q_reference, q_layer),
+            ("K", k_actual, k_reference, k_layer),
+        ):
+            delta = np.abs(actual - reference)
+            max_abs = float(delta.max())
+            passed = bool(np.allclose(actual, reference, rtol=1e-4, atol=1e-4))
+            lines.extend([
+                f"TOKEN COUNT: {token_count} | PROJECTION: {label}",
+                f"DISPATCHED KERNEL: {layer.last_kernel}",
+                f"MAX ABSOLUTE OUTPUT DIFFERENCE: {max_abs:.9g}",
+                "COMPARISON TOLERANCE: rtol=1e-4, atol=1e-4",
+                f"COMPARISON: {'PASS' if passed else 'FAIL'}",
+                "",
+            ])
+            if not passed:
+                raise ValueError("\n".join(lines))
+
+    lines.extend([
+        "VALIDATION SCOPE:",
+        "  Uses the checkpoint's actual Q/K quantized weights, projection biases,",
+        "  and full-width Q/K RMSNorm vectors. Both projections then receive split",
+        "  3-axis video RoPE using explicit synthetic temporal/height/width positions.",
+        "  The reference independently decodes Q3_K/Q5_K weights with gguf-py and",
+        "  performs projection, RMSNorm, frequency construction, and RoPE with NumPy.",
+        "  This validates Q/K projection + norm + RoPE, not attention scores, softmax,",
+        "  V projection, output projection, masking, or a complete transformer block.",
+    ])
+    return "\n".join(lines)
+
+
+class LTX2RealQKRoPECheck(LTX2GGUFInspect):
+    RETURN_NAMES = ("real_qk_rope_check",)
+    FUNCTION = "check_real_qk_rope"
+    CATEGORY = "LTX-2/Diagnostics"
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        base = super().INPUT_TYPES()
+        base["required"]["sample_type"] = (["Q3_K", "Q5_K"],)
+        return base
+
+    def check_real_qk_rope(self, checkpoint, sample_type):
+        if checkpoint.startswith("<no .gguf"):
+            raise FileNotFoundError("No .gguf files were found in ComfyUI's diffusion-model folders.")
+        reader = GGUFReader(_resolve_diffusion_gguf(checkpoint))
+        report = _real_qk_rope_report(reader, sample_type)
+        print(f"[LTX-2 TEST 023] {sample_type} real Q/K projection, RMSNorm, and RoPE passed")
+        return {"ui": {"text": [report]}, "result": (report,)}
