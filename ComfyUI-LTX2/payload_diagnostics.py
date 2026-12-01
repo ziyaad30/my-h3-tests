@@ -499,7 +499,7 @@ def _kquant_full_tensor_compare_report(reader, sample_type, chunk_blocks=256):
     ]
     if not passed:
         raise ValueError("\n".join(lines))
-    return "\\n".join(lines)
+    return "\n".join(lines)
 
 
 def _kquant_streaming_matvec_report(reader, sample_type, chunk_blocks=256):
@@ -629,6 +629,178 @@ def _kquant_streaming_matvec_report(reader, sample_type, chunk_blocks=256):
     if not passed:
         raise ValueError("\n".join(lines))
     return "\\n".join(lines)
+
+
+def _kquant_cuda_matvec_report(reader, sample_type, chunk_blocks=4096):
+    """Run local-decoded matrix chunks through CUDA and compare to gguf-py CPU output."""
+    import numpy as np
+    try:
+        import torch
+    except Exception as exc:
+        raise RuntimeError(
+            "Test 014 requires PyTorch in the ComfyUI Python environment: "
+            f"{type(exc).__name__}: {exc}"
+        ) from exc
+    if not torch.cuda.is_available():
+        raise RuntimeError("Test 014 requires an available CUDA GPU; CPU fallback is disabled.")
+
+    try:
+        from gguf.quants import Q3_K, Q5_K
+    except Exception as exc:
+        raise RuntimeError(
+            "Test 014 requires the independent gguf-py package (gguf.quants): "
+            f"{type(exc).__name__}: {exc}"
+        ) from exc
+
+    choices = {
+        "Q3_K": (11, 110, _dequantize_q3k_block, Q3_K),
+        "Q5_K": (13, 176, _dequantize_q5k_block, Q5_K),
+    }
+    wanted_type, block_bytes, local_decoder, reference_decoder = choices[sample_type]
+    suffix = "attn1.to_q.weight"
+    candidates = [
+        item for item in reader.tensors
+        if (item[0] == suffix or item[0].endswith("." + suffix))
+        and item[2] == wanted_type
+    ]
+    if not candidates:
+        raise ValueError(f"No {sample_type} tensor found matching {suffix}")
+    name, dims, ggml_type, relative_offset = candidates[0]
+
+    # GGUF file order is [input_features, output_features].
+    if len(dims) != 2:
+        raise ValueError(f"Expected a 2D projection matrix, got dimensions {list(dims)}")
+    columns, rows = int(dims[0]), int(dims[1])
+    if columns % 256:
+        raise ValueError(f"Input width {columns} is not divisible by 256")
+    blocks_per_row = columns // 256
+    total_blocks = rows * blocks_per_row
+    if chunk_blocks < blocks_per_row or chunk_blocks % blocks_per_row:
+        raise ValueError(
+            f"Chunk size must be a multiple of {blocks_per_row} blocks "
+            "so chunks end on matrix-row boundaries"
+        )
+
+    payload_size = reader.tensor_nbytes(dims, ggml_type)
+    absolute_offset = reader.data_offset + int(relative_offset)
+    if absolute_offset < reader.data_offset or absolute_offset + payload_size > reader.file_size:
+        raise ValueError(f"Tensor payload range is outside the GGUF file: {name}")
+    if payload_size != total_blocks * block_bytes:
+        raise ValueError(
+            f"Payload size mismatch: {payload_size} != {total_blocks} * {block_bytes}"
+        )
+
+    device = torch.device("cuda")
+    gpu_name = torch.cuda.get_device_name(device)
+    indices = np.arange(columns, dtype=np.float32)
+    input_vector = np.sin(indices * np.float32(0.013)) + np.cos(
+        indices * np.float32(0.007)
+    )
+    vector_gpu = torch.from_numpy(input_vector.copy()).to(device=device, dtype=torch.float32)
+    gpu_output = np.empty(rows, dtype=np.float32)
+    reference_output = np.empty(rows, dtype=np.float32)
+    chunk_rows = chunk_blocks // blocks_per_row
+    old_tf32 = torch.backends.cuda.matmul.allow_tf32
+    torch.backends.cuda.matmul.allow_tf32 = False
+    try:
+        with open(reader.path, "rb") as f, torch.inference_mode():
+            for first_block in range(0, total_blocks, chunk_blocks):
+                count = min(chunk_blocks, total_blocks - first_block)
+                if count % blocks_per_row:
+                    raise ValueError("Final chunk does not end on a complete matrix row")
+                f.seek(absolute_offset + first_block * block_bytes)
+                encoded = f.read(count * block_bytes)
+                if len(encoded) != count * block_bytes:
+                    raise ValueError(
+                        f"Short tensor read at block {first_block}: "
+                        f"expected {count * block_bytes}, got {len(encoded)}"
+                    )
+
+                local_values = np.concatenate([
+                    local_decoder(encoded[i * block_bytes:(i + 1) * block_bytes])
+                    for i in range(count)
+                ]).astype(np.float32, copy=False)
+                local_matrix = np.ascontiguousarray(local_values.reshape(-1, columns))
+                matrix_gpu = torch.from_numpy(local_matrix).to(
+                    device=device, dtype=torch.float32
+                )
+                gpu_chunk_output = torch.mv(matrix_gpu, vector_gpu)
+                gpu_chunk_output = gpu_chunk_output.cpu().numpy()
+
+                reference_input = np.frombuffer(encoded, dtype=np.uint8).reshape(
+                    count, block_bytes
+                )
+                reference_values = reference_decoder.dequantize_blocks(
+                    reference_input
+                ).reshape(-1).astype(np.float32, copy=False)
+                reference_matrix = reference_values.reshape(-1, columns)
+                reference_chunk_output = reference_matrix @ input_vector
+
+                first_row = first_block // blocks_per_row
+                row_count = local_matrix.shape[0]
+                gpu_output[first_row:first_row + row_count] = gpu_chunk_output
+                reference_output[first_row:first_row + row_count] = reference_chunk_output
+                del matrix_gpu
+
+        torch.cuda.synchronize(device)
+    finally:
+        torch.backends.cuda.matmul.allow_tf32 = old_tf32
+
+    if not np.isfinite(gpu_output).all() or not np.isfinite(reference_output).all():
+        raise ValueError("GPU or reference matrix-vector output contains NaN or infinity")
+    delta = np.abs(gpu_output - reference_output)
+    max_abs = float(delta.max())
+    mismatch_count = int(np.count_nonzero(gpu_output != reference_output))
+    passed = bool(np.allclose(gpu_output, reference_output, rtol=1e-4, atol=1e-4))
+    lines = [
+        f"FILE: {os.path.basename(reader.path)}",
+        f"TEST 014 | {sample_type} CUDA chunked matrix-vector comparison",
+        f"CUDA DEVICE: {gpu_name}",
+        "REFERENCE: independent gguf-py chunk decode followed by NumPy CPU matrix-vector product",
+        f"TENSOR: {name}",
+        f"GGUF DIMENSIONS: {list(dims)}",
+        f"LOGICAL MATRIX: {rows} output rows x {columns} input columns",
+        f"QUANTIZATION BLOCKS: {total_blocks}",
+        f"CHUNK SIZE: {chunk_blocks} blocks ({chunk_rows} matrix rows)",
+        f"MAXIMUM DECODED GPU MATRIX CHUNK: {chunk_rows * columns * 4} bytes",
+        f"OUTPUT VALUES: {rows}",
+        f"MAX ABSOLUTE OUTPUT DIFFERENCE: {max_abs:.9g}",
+        f"NON-IDENTICAL OUTPUT VALUES: {mismatch_count}/{rows}",
+        f"COMPARISON TOLERANCE: rtol=1e-4, atol=1e-4",
+        "COMPARISON: " + ("PASS" if passed else "FAIL"),
+        "",
+        "VALIDATION SCOPE:",
+        "  The local Q3_K/Q5_K decoder produces each matrix chunk, PyTorch performs",
+        "  the matrix-vector product on CUDA, and the result is compared with an",
+        "  independent gguf-py decode plus NumPy CPU matrix-vector product.",
+        "  This validates staged CUDA matvec, not a fused quantized CUDA kernel",
+        "  or transformer execution.",
+    ]
+    if not passed:
+        raise ValueError("\n".join(lines))
+    return "\n".join(lines)
+
+
+class LTX2KQuantCUDAMatVec(LTX2GGUFInspect):
+    RETURN_NAMES = ("kquant_cuda_matvec",)
+    FUNCTION = "compare_kquant_cuda_matvec"
+    CATEGORY = "LTX-2/Diagnostics"
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        base = super().INPUT_TYPES()
+        base["required"]["sample_type"] = (["Q3_K", "Q5_K"],)
+        return base
+
+    def compare_kquant_cuda_matvec(self, checkpoint, sample_type):
+        if checkpoint.startswith("<no .gguf"):
+            raise FileNotFoundError(
+                "No .gguf files were found in ComfyUI's diffusion-model folders."
+            )
+        reader = GGUFReader(_resolve_diffusion_gguf(checkpoint))
+        report = _kquant_cuda_matvec_report(reader, sample_type)
+        print(f"[LTX-2 TEST 014] {sample_type} CUDA chunked matrix-vector comparison completed")
+        return {"ui": {"text": [report]}, "result": (report,)}
 
 
 class LTX2KQuantStreamingMatVec(LTX2GGUFInspect):
