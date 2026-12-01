@@ -399,6 +399,28 @@ class LTX2FusedKQuantTritonMatVec(LTX2GGUFInspect):
 
 
 
+def _fused_kquant_linear(packed_weights, input_matrix, output_matrix, rows, columns, blocks_per_row, quant_kind, block_bytes):
+    """Apply packed Q3_K/Q5_K weights to [tokens, in_features] with Triton."""
+    if _LTX2_FUSED_KQUANT_BATCH_KERNEL is None:
+        raise RuntimeError("Triton packed K-quant batched kernel is unavailable.")
+    if input_matrix.ndim != 2 or output_matrix.ndim != 2:
+        raise ValueError("Input and output must be two-dimensional token matrices.")
+    if input_matrix.shape[1] != columns:
+        raise ValueError(f"Expected {columns} input features, got {input_matrix.shape[1]}")
+    if output_matrix.shape != (input_matrix.shape[0], rows):
+        raise ValueError(
+            f"Expected output shape {(input_matrix.shape[0], rows)}, got {tuple(output_matrix.shape)}"
+        )
+    token_count = int(input_matrix.shape[0])
+    if token_count < 1:
+        raise ValueError("At least one token vector is required.")
+    _LTX2_FUSED_KQUANT_BATCH_KERNEL[(rows, token_count)](
+        packed_weights, input_matrix, output_matrix, columns, blocks_per_row,
+        quant_kind, block_bytes, rows, columns, num_warps=8,
+    )
+    return output_matrix
+
+
 def _fused_kquant_batched_matmul_report(reader, sample_type, batch_size=4, reference_chunk_blocks=4096):
     """Compare fused Triton packed-weight batched linear output with gguf-py."""
     import numpy as np
@@ -471,17 +493,9 @@ def _fused_kquant_batched_matmul_report(reader, sample_type, batch_size=4, refer
     input_gpu = torch.from_numpy(input_matrix.copy()).to(device=device)
     output_gpu = torch.empty((batch_size, rows), device=device, dtype=torch.float32)
 
-    _LTX2_FUSED_KQUANT_BATCH_KERNEL[(rows, batch_size)](
-        packed_gpu,
-        input_gpu,
-        output_gpu,
-        columns,
-        blocks_per_row,
-        quant_kind,
-        block_bytes,
-        rows,
-        columns,
-        num_warps=8,
+    _fused_kquant_linear(
+        packed_gpu, input_gpu, output_gpu, rows, columns, blocks_per_row,
+        quant_kind, block_bytes,
     )
     torch.cuda.synchronize(device)
     fused_output = output_gpu.cpu().numpy()
@@ -565,4 +579,41 @@ class LTX2FusedKQuantTritonBatchedLinear(LTX2GGUFInspect):
         reader = GGUFReader(_resolve_diffusion_gguf(checkpoint))
         report = _fused_kquant_batched_matmul_report(reader, sample_type)
         print(f"[LTX-2 TEST 017] {sample_type} fused Triton batched linear comparison completed")
+        return {"ui": {"text": [report]}, "result": (report,)}
+
+
+def _fused_kquant_token_sweep_report(reader, sample_type):
+    """Validate the reusable packed linear primitive over increasing token counts."""
+    batch_sizes = (1, 4, 16, 64)
+    reports = []
+    for batch_size in batch_sizes:
+        report = _fused_kquant_batched_matmul_report(reader, sample_type, batch_size=batch_size)
+        report = report.replace(
+            "TEST 017 | fused Triton packed K-quant batched linear comparison",
+            "TEST 018 | reusable Triton packed K-quant linear token sweep",
+            1,
+        )
+        reports.append(report)
+    return "\\n\\n".join(reports)
+
+
+class LTX2FusedKQuantTritonTokenSweep(LTX2GGUFInspect):
+    RETURN_NAMES = ("fused_kquant_triton_token_sweep",)
+    FUNCTION = "compare_fused_kquant_triton_token_sweep"
+    CATEGORY = "LTX-2/Diagnostics"
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        base = super().INPUT_TYPES()
+        base["required"]["sample_type"] = (["Q3_K", "Q5_K"],)
+        return base
+
+    def compare_fused_kquant_triton_token_sweep(self, checkpoint, sample_type):
+        if checkpoint.startswith("<no .gguf"):
+            raise FileNotFoundError(
+                "No .gguf files were found in ComfyUI's diffusion-model folders."
+            )
+        reader = GGUFReader(_resolve_diffusion_gguf(checkpoint))
+        report = _fused_kquant_token_sweep_report(reader, sample_type)
+        print(f"[LTX-2 TEST 018] {sample_type} reusable Triton linear token sweep completed")
         return {"ui": {"text": [report]}, "result": (report,)}
