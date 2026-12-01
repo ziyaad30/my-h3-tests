@@ -753,6 +753,12 @@ def _fused_kquant_benchmark_report(reader, sample_type):
                 quant_kind, block_bytes, tile_tokens=4,
             )
 
+        # Compile both kernels and warm up before collecting any measurements.
+        for _ in range(10):
+            baseline()
+            tiled()
+        torch.cuda.synchronize(device)
+
         # Alternate measurement order to reduce systematic clock/order bias.
         baseline_times, tiled_times = [], []
         for round_index in range(5):
