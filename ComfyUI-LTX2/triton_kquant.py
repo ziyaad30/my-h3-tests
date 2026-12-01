@@ -594,7 +594,7 @@ def _fused_kquant_token_sweep_report(reader, sample_type):
             1,
         )
         reports.append(report)
-    return "\\n\\n".join(reports)
+    return "\n\n".join(reports)
 
 
 class LTX2FusedKQuantTritonTokenSweep(LTX2GGUFInspect):
