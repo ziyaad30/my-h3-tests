@@ -59,7 +59,7 @@ def _rope_angle_arithmetic_report(reader):
         )
         signed_gpu = frac_gpu.unsqueeze(-1) * 2.0 - 1.0
         product_gpu64 = (
-            indices_gpu64.view(1, 1, 1, -1) * signed_gpu.unsqueeze(-1)
+            indices_gpu64.view(1, 1, 1, -1) * signed_gpu
         )
         angle_gpu32 = product_gpu64.to(torch.float32)
 
@@ -74,7 +74,7 @@ def _rope_angle_arithmetic_report(reader):
             axis=-1,
         )
         signed_cpu = frac_cpu[..., None] * 2.0 - 1.0
-        product_cpu64 = indices_np32.astype(np.float64)[None, None, None, :] * signed_cpu[..., None]
+        product_cpu64 = indices_np32.astype(np.float64)[None, None, None, :] * signed_cpu
         angle_cpu32 = product_cpu64.astype(np.float32)
 
         # Alternate algebraic order, evaluated independently on both devices.
