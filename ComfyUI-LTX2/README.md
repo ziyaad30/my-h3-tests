@@ -113,3 +113,10 @@ Runs a deterministic matrix-vector product using the local Q3_K or Q5_K decoder 
 
 Runs the local Q3_K or Q5_K decoder on bounded matrix chunks, transfers each decoded chunk to CUDA, and performs the matrix-vector product with PyTorch on the GPU. Each corresponding chunk is independently decoded by `gguf-py` and multiplied on CPU with NumPy. The output vectors are compared with `rtol=1e-4` and `atol=1e-4`. CUDA is required; there is no CPU fallback. This validates staged CUDA matrix-vector execution, not a fused quantized CUDA kernel or transformer inference.
 
+
+
+### Test 015 — Triton CUDA Capability
+
+Checks that Triton is installed in the ComfyUI Python environment and can compile and execute a small CUDA kernel on the active GPU. It reports the GPU name, compute capability, PyTorch version, Triton version, and exact output comparison for 4,096 values. CUDA is required; there is no CPU fallback.
+
+This is a runtime capability check only. It does not yet decode packed Q3_K/Q5_K values inside Triton, perform fused quantized matrix-vector multiplication, or run transformer inference. Run **LTX-2 Triton CUDA Capability (Test 015)** from **LTX-2/Diagnostics**.
