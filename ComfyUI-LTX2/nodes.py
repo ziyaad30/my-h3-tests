@@ -488,6 +488,140 @@ class LTX2ReferenceArchitecture(LTX2GGUFInspect):
 
 
 
+
+def _reference_ops_report(reader):
+    """Report operation semantics and reference defaults from upstream LTX-2 source."""
+    block_re = re.compile(r"^.*?transformer_blocks\.(\d+)\.(.+)$")
+    blocks = defaultdict(dict)
+    for name, dims, kind, _offset in reader.tensors:
+        match = block_re.match(name)
+        if match:
+            blocks[int(match.group(1))][match.group(2)] = (dims, kind)
+
+    lines = [
+        f"FILE: {os.path.basename(reader.path)}",
+        f"TEST 006 | {len(reader.tensors)} tensors | {len(blocks)} transformer blocks",
+        "REFERENCE: Lightricks/LTX-2 ltx-core transformer implementation",
+        "",
+        "REFERENCE CONFIGURATION DEFAULTS (not assumed to be checkpoint metadata):",
+        "  Video: 32 heads x 128 head_dim = 4096 inner width",
+        "  Audio: 32 heads x 64 head_dim = 2048 inner width",
+        "  Transformer depth: 48 blocks",
+        "  RMSNorm epsilon: 1e-6",
+        "  RoPE type: split",
+        "  RoPE theta: 10000.0",
+        "  Video positional max grid: [20, 2048, 2048] (temporal, height, width)",
+        "  Audio positional max grid: [20] (temporal)",
+        "  Middle-index position grid: enabled",
+        "  Attention Q/K normalization: RMSNorm",
+        "  FFN activation: GELU-approximate",
+        "  FFN expansion: 4x",
+        "  Attention projection bias: enabled",
+        "  FFN bias: enabled by default",
+        "",
+        "POSITIONAL EMBEDDING BEHAVIOR:",
+        "  Video self/text attention uses 3-axis RoPE positions.",
+        "  Audio self/text attention uses 1-axis temporal RoPE positions.",
+        "  RoPE frequencies are generated from normalized positions and theta.",
+        "  Split RoPE is the current default; interleaved RoPE is marked legacy upstream.",
+        "  A/V cross-attention uses temporal cross-position embeddings derived from the",
+        "  modality position grid; its cross-position range is a separate model setting.",
+        "",
+        "ATTENTION NORMALIZATION:",
+        "  Q and K are projected, RMS-normalized, then receive RoPE when positions are supplied.",
+        "  V is projected without Q/K RMSNorm or RoPE.",
+        "  The output projection maps concatenated heads back to the query stream width.",
+        "",
+        "BLOCK OPERATION / RESIDUAL SEMANTICS:",
+        "  1. Video: RMSNorm -> AdaLN scale/shift -> self-attention -> gated residual.",
+        "  2. Video: RMSNorm -> text cross-attention -> residual.",
+        "  3. Audio: RMSNorm -> AdaLN scale/shift -> self-attention -> gated residual.",
+        "  4. Audio: RMSNorm -> text cross-attention -> residual.",
+        "  5. Snapshot both streams before cross-modal attention.",
+        "  6. A2V and V2A each read those pre-cross-attention snapshots; A2V updates",
+        "     video and V2A updates audio. V2A must not use the already A2V-updated video.",
+        "  7. Each stream applies RMSNorm -> AdaLN scale/shift -> FFN -> gated residual.",
+        "",
+        "ADALN / CROSS-MODAL GATING:",
+        "  AdaLN timestep path: SiLU(embedding) -> learned linear projection.",
+        "  Per-stream block table: 6 groups (self-attention shift/scale/gate; FFN shift/scale/gate).",
+        "  Modulated input: RMSNorm(x) * (1 + scale) + shift.",
+        "  Attention and FFN outputs are multiplied by their learned gates before residual addition.",
+        "  Each cross-modal direction has query/context scale+shift modulation and an output gate.",
+        "",
+        "CHECKPOINT TENSOR OBSERVATIONS:",
+    ]
+
+    relevant_meta = []
+    for key, value in sorted(reader.metadata.items()):
+        lowered = key.lower()
+        if any(token in lowered for token in (
+            "ltxv", "rope", "position", "attention_head", "num_attention",
+            "norm_eps", "ff_bias", "cross_ada", "frequency", "audio"
+        )):
+            relevant_meta.append((key, value))
+    if relevant_meta:
+        for key, value in relevant_meta[:60]:
+            lines.append(f"  metadata {key}: {value!r}")
+        if len(relevant_meta) > 60:
+            lines.append(f"  ... {len(relevant_meta) - 60} additional matching metadata keys omitted")
+    else:
+        lines.append("  No matching LTX/RoPE/attention/norm configuration keys found in GGUF metadata.")
+
+    norm_variants = Counter()
+    norm_missing = Counter()
+    for members in blocks.values():
+        for suffix in ("q_norm.weight", "k_norm.weight"):
+            matches = [(path, item) for path, item in members.items() if path.endswith(suffix)]
+            if not matches:
+                norm_missing[suffix] += 1
+            for _path, (dims, kind) in matches:
+                norm_variants[(suffix, tuple(dims), kind)] += 1
+
+    lines.append("  Q/K norm tensors:")
+    if norm_variants:
+        for (suffix, dims, kind), count in sorted(norm_variants.items(), key=lambda item: str(item[0])):
+            lines.append(f"    {suffix}: {list(dims)} {reader_type_name(kind)} x{count}")
+    else:
+        lines.append("    no q_norm.weight / k_norm.weight tensors found by suffix")
+    if norm_missing:
+        lines.append("  Blocks without matching Q/K norm tensors:")
+        for suffix, count in sorted(norm_missing.items()):
+            lines.append(f"    {suffix}: {count}/{len(blocks)} blocks")
+
+    lines.extend([
+        "",
+        "VALIDATION SCOPE:",
+        "  This test documents upstream operation semantics and reports matching GGUF metadata",
+        "  and Q/K norm tensor names/shapes when present.",
+        "  Reference defaults are not proof of the exact checkpoint config unless metadata",
+        "  or a matching model config establishes them.",
+        "  No tensor payloads are read; no weights are loaded; no inference is run.",
+    ])
+    return "\n".join(lines)
+
+
+
+class LTX2ReferenceOpsAudit(LTX2GGUFInspect):
+    RETURN_NAMES = ("reference_ops_audit",)
+    FUNCTION = "inspect_reference_ops"
+    CATEGORY = "LTX-2/Diagnostics"
+
+    def inspect_reference_ops(self, checkpoint):
+        if checkpoint.startswith("<no .gguf"):
+            raise FileNotFoundError(
+                "No .gguf files were found in ComfyUI's diffusion-model folders."
+            )
+        reader = GGUFReader(_resolve_diffusion_gguf(checkpoint))
+        report = _reference_ops_report(reader)
+        block_count = len({
+            int(match.group(1)) for tensor in reader.tensors
+            if (match := re.search(r"transformer_blocks\.(\d+)\.", tensor[0]))
+        })
+        print("[LTX-2 TEST 006] reference operation audit completed")
+        print(f"[LTX-2 TEST 006] {len(reader.tensors)} tensors | {block_count} blocks")
+        return {"ui": {"text": [report]}, "result": (report,)}
+
 NODE_CLASS_MAPPINGS = {
     "LTX2GGUFInspect": LTX2GGUFInspect,
     "LTX2StructureInspect": LTX2StructureInspect,
