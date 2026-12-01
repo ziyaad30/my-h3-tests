@@ -85,3 +85,14 @@ Run **LTX-2 Tensor Payload Sweep (Test 009)** once from **LTX-2/Diagnostics**. T
 Adds **LTX-2 K-Quant Dequant Probe (Test 010)**. It reads one complete 256-value Q3_K or Q5_K block (110 or 176 encoded bytes) from a representative attention projection and decodes it to 256 FP32 values. The report includes the first 16 decoded values, min/max/mean, and finite-value count. The packed layouts and scale unpacking follow the upstream GGML Python reference implementation in `gguf-py/gguf/quants.py`.
 
 This is a single-block decoder test only. It does not yet compare against a separately executed GGML decoder, perform matrix multiplication, allocate a full tensor, or run inference. Run both sample types separately from **LTX-2/Diagnostics**.
+
+## Code layout
+
+The diagnostics are split into focused Python modules so new tests do not keep expanding one registration script:
+
+- `base.py`: GGUF checkpoint discovery, path resolution, shared reader helpers, and the Test 001 base node.
+- `structure_diagnostics.py`: tensor-directory and reference-architecture diagnostics (Tests 002–007).
+- `payload_diagnostics.py`: bounded payload, K-quant dequantization, and reference-comparison diagnostics (Tests 008–011).
+- `nodes.py`: imports the node classes and contains only the ComfyUI registration dictionaries.
+
+New diagnostic implementations should go into the relevant module. Keep `nodes.py` limited to imports and registrations.
