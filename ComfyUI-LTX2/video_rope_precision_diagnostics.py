@@ -113,7 +113,7 @@ def _rope_precision_report(reader, sample_type):
                 f"NUMPY-CPU {numpy_cpu_diff:.3g} | FP64-NUMPY {fp64_numpy_diff:.3g}"
             )
 
-    return "\\n".join(lines)
+    return "\n".join(lines)
 
 
 class LTX2VideoRoPEPrecisionCheck(LTX2GGUFInspect):
