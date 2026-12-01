@@ -131,6 +131,7 @@ def _run_projection(selection, expected_kind):
         "dtype": GGML_TYPES[kind], "gguf_dims": list(dims),
         "logical_dims": [out_features, in_features],
         "weight_bytes": layer.payload_bytes,
+        "compute_dtype": str(layer.weight.dtype).replace("torch.", ""),
         "bias": bias_info["name"] if bias_info else "none",
         "max_abs": max_abs, "rtol": rtol, "atol": atol, "passed": passed,
     }
@@ -176,7 +177,7 @@ class LTX2DenseProjectionProbe:
                 f"FILE: {result['file']}",
                 f"TENSOR: {result['tensor']}",
                 f"DTYPE: {result['dtype']} | GGUF DIMS: {result['gguf_dims']} | logical [out,in]: {result['logical_dims']}",
-                f"WEIGHT BYTES: {result['weight_bytes']} | BIAS: {result['bias']}",
+                f"WEIGHT BYTES: {result['weight_bytes']} | COMPUTE DTYPE: {result['compute_dtype']} | BIAS: {result['bias']}",
                 f"MAX ABS DIFFERENCE: {result['max_abs']:.9g}",
                 f"TOLERANCE: rtol={result['rtol']}, atol={result['atol']}",
                 f"REFERENCE: {'PASS' if result['passed'] else 'FAIL'}",
