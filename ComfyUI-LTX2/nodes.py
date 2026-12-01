@@ -18,6 +18,7 @@ from .payload_diagnostics import (
     LTX2KQuantCUDAMatVec,
     LTX2TritonCUDACapability,
 )
+from .quant_linear import LTX2KQuantLinearIntegrationCheck
 from .triton_kquant import (
     LTX2FusedKQuantTritonMatVec,
     LTX2FusedKQuantTritonBatchedLinear,
@@ -47,6 +48,7 @@ NODE_CLASS_MAPPINGS = {
     "LTX2FusedKQuantTritonTokenSweep": LTX2FusedKQuantTritonTokenSweep,
     "LTX2FusedKQuantTritonTiledLinear": LTX2FusedKQuantTritonTiledLinear,
     "LTX2FusedKQuantTritonBenchmark": LTX2FusedKQuantTritonBenchmark,
+    "LTX2KQuantLinearIntegrationCheck": LTX2KQuantLinearIntegrationCheck,
 }
 
 NODE_DISPLAY_NAME_MAPPINGS = {
@@ -70,4 +72,5 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     "LTX2FusedKQuantTritonTokenSweep": "LTX-2 Fused K-Quant Triton Token Sweep (Test 018)",
     "LTX2FusedKQuantTritonTiledLinear": "LTX-2 Tiled K-Quant Triton Linear (Test 019)",
     "LTX2FusedKQuantTritonBenchmark": "LTX-2 K-Quant Triton Kernel Benchmark (Test 020)",
+    "LTX2KQuantLinearIntegrationCheck": "LTX-2 Reusable K-Quant Linear Check (Test 021)",
 }
