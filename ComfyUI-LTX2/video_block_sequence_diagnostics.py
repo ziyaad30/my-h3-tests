@@ -130,15 +130,8 @@ def _real_video_block_path_report(reader, sample_type):
         "ROPE: split 3-axis video RoPE on self-attention Q/K only; none on text cross-attention",
         "",
     ]
-    for key,(wn,bn) in specs.items():
-        lines.append(f"{key} WEIGHT: {wn} | {quant_types[key]}")
-        lines.append(f"{key} BIAS: {bn} | {bias_types[key]}")
-    for key,name in norm_names.items():
-        lines.append(f"{key} NORM: {name} | {norm_types[key]}")
-    for key,name in ada_names.items():
-        lines.append(f"{key}: {name} | {ada_types[key]}")
-    lines.append(f"TABLE: {table_name} | {table_type}")
-    lines.append("")
+    # Keep ComfyUI output compact: tensor inventory is available from the
+    # checkpoint inspector and is not repeated for every sequence run.
 
     failures = []
     for token_count in (8,16,32):
@@ -278,20 +271,17 @@ def _real_video_block_path_report(reader, sample_type):
         if failed_labels:
             lines.append("FAILED: "+", ".join(failed_labels))
 
-    lines.extend([
-        "VALIDATION SCOPE:",
-        "  Executes the checkpoint's actual video self-attention, post-SA RMSNorm,",
-        "  text cross-attention, FFN, all stored projection biases and Q/K RMSNorms,",
-        "  six-group AdaLN table and timestep MLP, and both gated/ungated residual adds.",
-        "  Text context and video hidden states are deterministic synthetic activations;",
-        "  context is already 4096D and bypasses text encoder/caption projection.",
-        "  This is the video-only three-sublayer block path for this six-group checkpoint.",
-        "  It excludes prompt/cross-attention AdaLN, AV exchange, patchification,",
-        "  production position IDs/masks, and the complete multimodal transformer block.",
-    ])
+    lines.append(
+        "SCOPE: synthetic video/text activations; video-only SA -> text CA -> FFN; "
+        "no AV exchange, prompt AdaLN, patchification or production masks/positions."
+    )
     if failures:
-        lines.append("FAILED STAGES: "+"; ".join(failures))
-        raise ValueError("\n".join(lines))
+        lines.append("OVERALL: FAIL")
+        # Return a compact report rather than raising a ValueError containing
+        # the complete diagnostic (which ComfyUI duplicates in its traceback).
+        lines.append("FAILED STAGES: " + "; ".join(failures))
+    else:
+        lines.append("OVERALL: PASS")
     return "\n".join(lines)
 
 
