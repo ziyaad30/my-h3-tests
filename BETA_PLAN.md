@@ -60,3 +60,7 @@ Gate: clean install, model load, prompt encoding, generation, decode and repeat-
 4. Never claim local GPU tests passed without observed output.
 5. Correctness before kernel optimization. Test048 established a CUDA dense diagnostic reference for the CPU/GPU accumulation-order discrepancy; this is diagnostic evidence, not a substitute for the beta B4.2.2 BF16 payload/linear test.
 6. Keep milestones small, committed and reversible.
+
+
+### B5.1 — Real latent patchify and checkpoint AdaLN (implemented; target-GPU validation pending)
+Added `LTX2AVLatentBlockProbe` while preserving B5.0. It accepts separate ComfyUI video/audio LATENT dictionaries, uses the upstream LTXAV `SymmetricPatchifier` and `AudioPatchifier`, derives RoPE coordinates from the latent grids, and runs GGUF `patchify_proj` / `audio_patchify_proj`. The video/audio timestep MLPs and four AV cross timestep branches are computed from checkpoint weights and passed into the real-weight block. A contiguous block range is streamed one block at a time; `blocks_per_chunk` controls garbage collection and CUDA cache clearing. No sampler, final output projection, VAE decode or generation is claimed. User-run validation is pending.
