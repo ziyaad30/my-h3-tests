@@ -375,17 +375,29 @@ def _make_positions(video_tokens, audio_tokens, device):
 
 
 def _rope(coords, dim, heads, max_pos):
+    # Match ComfyUI's LTXBaseModel._precompute_freqs_cis implementation.
+    # apply_rotary_emb expects (rotation_matrix, split_mode), not separate
+    # cosine/sine tensors.
     from comfy.ldm.lightricks.model import (
-        generate_freq_grid_np, generate_freqs, split_freqs_cis,
+        generate_freq_grid_np,
+        generate_freqs,
+        freqs_cis_matrix,
     )
     coords = coords.to(device="cpu", dtype=torch.float32)
     indices = generate_freq_grid_np(10000.0, coords.shape[1], dim)
     freqs = generate_freqs(indices, coords, max_pos, False)
     pad_size = dim // 2 - freqs.shape[-1]
     if pad_size < 0:
-        raise ValueError(f"RoPE frequency width {freqs.shape[-1]} exceeds target {dim // 2}")
-    cos, sin = split_freqs_cis(freqs, pad_size, heads)
-    return cos.to(device="cuda"), sin.to(device="cuda"), True
+        raise ValueError(
+            f"RoPE frequency width {freqs.shape[-1]} exceeds target {dim // 2}"
+        )
+    return freqs_cis_matrix(
+        freqs,
+        pad_size,
+        True,
+        heads,
+        torch.float32,
+    )[0].to(device="cuda"), True
 
 
 def run_av_block(checkpoint, block_index, video_context, audio_context,
