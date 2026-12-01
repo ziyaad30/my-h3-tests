@@ -929,7 +929,7 @@ def _triton_cuda_capability_report(reader):
             f"Triton smoke kernel produced {mismatch_count}/{count} incorrect values"
         )
 
-    return "\\n".join([
+    return "\n".join([
         f"FILE: {os.path.basename(reader.path)}",
         "TEST 015 | Triton CUDA kernel capability",
         f"CUDA DEVICE: {gpu_name}",
