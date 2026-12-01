@@ -32,7 +32,7 @@ Implemented: concatenate video and audio contexts on the last dimension and pack
 Gate: user-run ComfyUI test confirms the node emits CONDITIONING and downstream LTX-2 model accepts the context and mask.
 
 ### B3 — Clean package and checkpoint config
-Create isolated package configuration, exact target checkpoint tensor-name/shape/quant validation and import checks.
+B3.0 implemented: a production-branch, header-only GGUF manifest node reports actual architecture metadata, tensor inventory, quantization counts, transformer-block coverage, module presence and selected tensor names/shapes without reading payloads or allocating weights. Run it against the target distilled Q3_K_S GGUF and use its exact output to define the subsequent tensor-name/shape validator. Import checks and exact per-tensor schema validation remain open.
 
 ### B4 — GGUF loader and linear backend
 Reuse proven reader/kernels only after source inspection. Support actual tensor types, bias handling and CUDA execution; no silent CPU fallback.
