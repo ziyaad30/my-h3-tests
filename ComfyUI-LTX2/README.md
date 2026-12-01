@@ -36,3 +36,10 @@ Use the same GGUF dropdown. The STRING output contains the inventory; the consol
 - Test through ComfyUI nodes, not standalone scripts.
 - Keep console diagnostics short and versioned.
 - Do not claim model compatibility until tensor layouts and operations are verified.
+
+
+## Fourth milestone: Test 004
+
+Adds **LTX-2 Architecture Audit (Test 004)**. It turns the GGUF tensor directory into a dimension-oriented block blueprint: expected module presence across blocks, attention projection shapes, FFN shapes, modulation paths, and top-level conditioning/projection tensors. Dimensions are explicitly reported in GGUF file order. It does not load tensor payloads or run inference, and it does not claim to determine attention head counts, RoPE details, operation ordering, or gate equations.
+
+Run it from **LTX-2/Diagnostics** using the same checkpoint dropdown. Console output is limited to the versioned test line and tensor/block counts.
