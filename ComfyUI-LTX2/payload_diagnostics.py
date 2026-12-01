@@ -390,6 +390,140 @@ def _kquant_reference_compare_report(reader, sample_type):
     return "\\n".join(lines)
 
 
+def _kquant_full_tensor_compare_report(reader, sample_type, chunk_blocks=256):
+    """Compare every quantization block in one full matrix, using bounded chunks."""
+    import numpy as np
+    try:
+        from gguf.quants import Q3_K, Q5_K
+    except Exception as exc:
+        raise RuntimeError(
+            "Test 012 requires the independent gguf-py package (gguf.quants). "
+            "It was not importable in this ComfyUI Python environment: "
+            f"{type(exc).__name__}: {exc}"
+        ) from exc
+
+    choices = {
+        "Q3_K": (11, 110, _dequantize_q3k_block, Q3_K),
+        "Q5_K": (13, 176, _dequantize_q5k_block, Q5_K),
+    }
+    wanted_type, block_bytes, local_decoder, reference_decoder = choices[sample_type]
+    suffix = "attn1.to_q.weight"
+    candidates = [
+        item for item in reader.tensors
+        if (item[0] == suffix or item[0].endswith("." + suffix))
+        and item[2] == wanted_type
+    ]
+    if not candidates:
+        raise ValueError(f"No {sample_type} tensor found matching {suffix}")
+    tensor = candidates[0]
+    name, dims, ggml_type, relative_offset = tensor
+    elements = 1
+    for dim in dims:
+        elements *= int(dim)
+    if elements % 256:
+        raise ValueError(f"Tensor element count {elements} is not divisible by 256")
+    total_blocks = elements // 256
+    payload_size = reader.tensor_nbytes(dims, ggml_type)
+    absolute_offset = reader.data_offset + int(relative_offset)
+    if absolute_offset < reader.data_offset or absolute_offset + payload_size > reader.file_size:
+        raise ValueError(f"Tensor payload range is outside the GGUF file: {name}")
+    if payload_size != total_blocks * block_bytes:
+        raise ValueError(
+            f"Payload size mismatch: {payload_size} != {total_blocks} * {block_bytes}"
+        )
+
+    max_abs = 0.0
+    mismatch_count = 0
+    finite_count = 0
+    compared_values = 0
+    with open(reader.path, "rb") as f:
+        for first_block in range(0, total_blocks, chunk_blocks):
+            count = min(chunk_blocks, total_blocks - first_block)
+            f.seek(absolute_offset + first_block * block_bytes)
+            encoded = f.read(count * block_bytes)
+            if len(encoded) != count * block_bytes:
+                raise ValueError(
+                    f"Short tensor read at block {first_block}: "
+                    f"expected {count * block_bytes}, got {len(encoded)}"
+                )
+
+            local_values = np.concatenate([
+                local_decoder(encoded[i * block_bytes:(i + 1) * block_bytes])
+                for i in range(count)
+            ]).astype(np.float32, copy=False)
+            reference_input = np.frombuffer(encoded, dtype=np.uint8).reshape(count, block_bytes)
+            reference_values = reference_decoder.dequantize_blocks(
+                reference_input
+            ).reshape(-1).astype(np.float32, copy=False)
+
+            if local_values.shape != (count * 256,) or reference_values.shape != (count * 256,):
+                raise ValueError(
+                    f"Unexpected chunk output shape at block {first_block}: "
+                    f"local={local_values.shape}, reference={reference_values.shape}"
+                )
+            local_finite = np.isfinite(local_values)
+            reference_finite = np.isfinite(reference_values)
+            finite_count += int(local_finite.sum() & reference_finite.sum())
+            if not local_finite.all() or not reference_finite.all():
+                raise ValueError(f"Non-finite decoded value in chunk starting at block {first_block}")
+
+            delta = np.abs(local_values - reference_values)
+            if delta.size:
+                max_abs = max(max_abs, float(delta.max()))
+            mismatch_count += int(np.count_nonzero(local_values != reference_values))
+            compared_values += int(local_values.size)
+
+    passed = mismatch_count == 0 and max_abs == 0.0 and finite_count == elements
+    lines = [
+        f"FILE: {os.path.basename(reader.path)}",
+        f"TEST 012 | {sample_type} full-tensor independent decoder comparison",
+        "REFERENCE: installed gguf-py package, gguf.quants",
+        f"TENSOR: {name}",
+        f"GGUF DIMENSIONS: {list(dims)}",
+        f"RELATIVE TENSOR OFFSET: {relative_offset}",
+        f"ABSOLUTE FILE OFFSET: {absolute_offset}",
+        f"ENCODED PAYLOAD SIZE: {payload_size} bytes",
+        f"QUANTIZATION BLOCKS: {total_blocks}",
+        f"CHUNK SIZE: {chunk_blocks} blocks ({chunk_blocks * block_bytes} encoded bytes maximum)",
+        f"VALUES COMPARED: {compared_values}",
+        f"FINITE VALUES: {finite_count}/{elements}",
+        f"MAX ABSOLUTE DIFFERENCE: {max_abs:.9g}",
+        f"NON-IDENTICAL FLOAT VALUES: {mismatch_count}/{compared_values}",
+        f"COMPARISON: {'PASS' if passed else 'FAIL'}",
+        "",
+        "VALIDATION SCOPE:",
+        "  Compares every decoded value in this complete tensor against the",
+        "  separately executed gguf-py reference decoder, processing encoded",
+        "  payloads in bounded chunks. No full checkpoint or matrix multiply",
+        "  is performed; this does not validate transformer execution.",
+    ]
+    if not passed:
+        raise ValueError("\\n".join(lines))
+    return "\\n".join(lines)
+
+
+class LTX2KQuantFullTensorCompare(LTX2GGUFInspect):
+    RETURN_NAMES = ("kquant_full_tensor_comparison",)
+    FUNCTION = "compare_kquant_full_tensor"
+    CATEGORY = "LTX-2/Diagnostics"
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        base = super().INPUT_TYPES()
+        base["required"]["sample_type"] = (["Q3_K", "Q5_K"],)
+        return base
+
+    def compare_kquant_full_tensor(self, checkpoint, sample_type):
+        if checkpoint.startswith("<no .gguf"):
+            raise FileNotFoundError(
+                "No .gguf files were found in ComfyUI's diffusion-model folders."
+            )
+        reader = GGUFReader(_resolve_diffusion_gguf(checkpoint))
+        report = _kquant_full_tensor_compare_report(reader, sample_type)
+        print(f"[LTX-2 TEST 012] {sample_type} full tensor matched independent gguf-py decoder")
+        return {"ui": {"text": [report]}, "result": (report,)}
+
+
 class LTX2KQuantReferenceCompare(LTX2GGUFInspect):
     RETURN_NAMES = ("kquant_reference_comparison",)
     FUNCTION = "compare_kquant_reference"
