@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import math
 import os
+import time
 
 import numpy as np
 import torch
@@ -400,6 +401,8 @@ def run_av_block(checkpoint, block_index, video_context, audio_context,
         raise ValueError("Text contexts contain NaN or Inf")
 
     device = torch.device("cuda")
+    torch.cuda.reset_peak_memory_stats()
+    total_start = time.perf_counter()
     batch = video_context.shape[0]
     vctx = video_context.to(device=device, dtype=torch.float32).contiguous()
     actx = audio_context.to(device=device, dtype=torch.float32).contiguous()
@@ -427,20 +430,15 @@ def run_av_block(checkpoint, block_index, video_context, audio_context,
     v_cross_pe = _rope(v_rope_coords[:, 0:1, :], AUDIO_DIM, HEADS, [20])
     a_cross_pe = _rope(a_coords, AUDIO_DIM, HEADS, [20])
 
-    torch.cuda.reset_peak_memory_stats()
-    start_event = torch.cuda.Event(enable_timing=True)
-    end_event = torch.cuda.Event(enable_timing=True)
-    start_event.record()
     with torch.inference_mode():
         video_out, audio_out = weights.forward(
             video, audio, vctx, actx, mask, v_pe, a_pe, v_cross_pe, a_cross_pe
         )
-    end_event.record()
     torch.cuda.synchronize()
 
     if not torch.isfinite(video_out).all() or not torch.isfinite(audio_out).all():
         raise RuntimeError("B5 AV block output contains NaN or Inf")
-    elapsed_ms = float(start_event.elapsed_time(end_event))
+    elapsed_ms = (time.perf_counter() - total_start) * 1000.0
     peak_mb = torch.cuda.max_memory_allocated() / (1024 ** 2)
     quant_summary = ", ".join(f"{k}={v}" for k, v in sorted(weights.quant_counts.items()))
     report = "\n".join([
@@ -456,14 +454,14 @@ def run_av_block(checkpoint, block_index, video_context, audio_context,
         f"REAL WEIGHT PROJECTIONS EXECUTED: {weights.linear_count} | formats: {quant_summary}",
         f"VIDEO OUTPUT: {tuple(video_out.shape)} | finite=True | RMS={video_out.square().mean().sqrt().item():.7g}",
         f"AUDIO OUTPUT: {tuple(audio_out.shape)} | finite=True | RMS={audio_out.square().mean().sqrt().item():.7g}",
-        f"FORWARD TIME: {elapsed_ms:.3f} ms | CUDA PEAK ALLOCATED: {peak_mb:.1f} MiB",
+        f"TOTAL B5 TIME: {elapsed_ms:.3f} ms | CUDA PEAK ALLOCATED: {peak_mb:.1f} MiB",
         "RESULT: PASS",
         "SCOPE: one real-weight AV transformer block with actual connector contexts; hidden activations and timestep modulation are synthetic. Not full-model inference or generation.",
     ])
     print(
         f"[LTX-2 BETA B5.0] block={block_index} | projections={weights.linear_count} | "
         f"video={tuple(video_out.shape)} | audio={tuple(audio_out.shape)} | "
-        f"finite=True | time={elapsed_ms:.1f}ms"
+        f"finite=True | total={elapsed_ms:.1f}ms"
     )
     del weights, reader, vctx, actx, mask, video, audio, video_out, audio_out
     torch.cuda.empty_cache()
