@@ -15,8 +15,8 @@ class LTX2ResolutionInfo:
             }
         }
 
-    RETURN_TYPES = ("STRING", "FLOAT", "STRING")
-    RETURN_NAMES = ("resolution", "megapixels", "suggested_use")
+    RETURN_TYPES = ("INT", "INT", "STRING", "FLOAT", "STRING")
+    RETURN_NAMES = ("width", "height", "resolution", "megapixels", "suggested_use")
     FUNCTION = "calculate"
     CATEGORY = "LTX-2 Beta/Utilities"
     DESCRIPTION = (
@@ -43,4 +43,4 @@ class LTX2ResolutionInfo:
             suggested_use = "High resolution"
 
         resolution = f"{width} × {height}"
-        return (resolution, round(megapixels, 2), suggested_use)
+        return (width, height, resolution, round(megapixels, 2), suggested_use)
