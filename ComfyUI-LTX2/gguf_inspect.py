@@ -98,6 +98,59 @@ class GGUFReader:
                 offset = self._unpack(f, "<Q")
                 self.tensors.append((name, dims, ggml_type, offset))
 
+            self.data_offset = ((f.tell() + self.alignment - 1) // self.alignment) * self.alignment
+
+    def tensor_nbytes(self, dims, ggml_type):
+        """Return the encoded payload size for supported GGML tensor types."""
+        elements = 1
+        for dim in dims:
+            elements *= int(dim)
+        layouts = {
+            0: (1, 4),    # F32
+            1: (1, 2),    # F16
+            30: (1, 2),   # BF16
+            11: (256, 110),  # Q3_K
+            13: (256, 176),  # Q5_K
+        }
+        if ggml_type not in layouts:
+            raise ValueError(
+                f"Payload sizing is not implemented for GGML type "
+                f"{GGML_TYPES.get(ggml_type, ggml_type)}"
+            )
+        block_elements, block_bytes = layouts[ggml_type]
+        if elements % block_elements:
+            raise ValueError(
+                f"Tensor element count {elements} is not divisible by "
+                f"the {block_elements}-element quantization block"
+            )
+        return (elements // block_elements) * block_bytes
+
+    def read_tensor_sample(self, tensor_name, max_bytes=32):
+        """Read a bounded prefix of one tensor payload; never dequantizes weights."""
+        matches = [item for item in self.tensors if item[0] == tensor_name]
+        if len(matches) != 1:
+            raise KeyError(f"Expected one tensor named {tensor_name!r}; found {len(matches)}")
+        name, dims, ggml_type, relative_offset = matches[0]
+        payload_size = self.tensor_nbytes(dims, ggml_type)
+        absolute_offset = self.data_offset + int(relative_offset)
+        if absolute_offset < self.data_offset or absolute_offset + payload_size > self.file_size:
+            raise ValueError(f"Tensor payload range is outside the GGUF file: {name}")
+        count = min(max(0, int(max_bytes)), payload_size)
+        with open(self.path, "rb") as f:
+            f.seek(absolute_offset)
+            data = f.read(count)
+        if len(data) != count:
+            raise ValueError(f"Short read while sampling tensor payload: {name}")
+        return {
+            "name": name,
+            "dims": dims,
+            "ggml_type": ggml_type,
+            "relative_offset": int(relative_offset),
+            "absolute_offset": absolute_offset,
+            "payload_size": payload_size,
+            "sample": data,
+        }
+
     def report(self, max_tensors=12):
         counts = Counter(GGML_TYPES.get(t[2], f"TYPE_{t[2]}") for t in self.tensors)
         lines = [
