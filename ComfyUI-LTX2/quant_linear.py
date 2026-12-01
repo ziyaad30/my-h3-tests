@@ -453,7 +453,7 @@ class LTX2RealQProjectionNormCheck(LTX2GGUFInspect):
         return {"ui": {"text": [report]}, "result": (report,)}
 
 
-def _ltx2_video_rope_torch(input_tensor, positions, accurate_trig=False):
+def _ltx2_video_rope_torch(input_tensor, positions, accurate_trig=False, return_debug=False):
     """Apply the upstream LTX-2 split 3-axis video RoPE to [1, tokens, 4096]."""
     import math
     import numpy as np
@@ -526,7 +526,16 @@ def _ltx2_video_rope_torch(input_tensor, positions, accurate_trig=False):
         ),
         dim=-1,
     )
-    return rotated.transpose(1, 2).contiguous().reshape(batch, tokens, inner_dim)
+    output = rotated.transpose(1, 2).contiguous().reshape(batch, tokens, inner_dim)
+    if return_debug:
+        return output, {
+            "position_midpoints": position_midpoints,
+            "fractional": fractional,
+            "freqs": freqs,
+            "cos_freq": cos_freq,
+            "sin_freq": sin_freq,
+        }
+    return output
 
 
 def _ltx2_video_rope_numpy(input_tensor, positions):
@@ -776,6 +785,20 @@ def _real_qk_rope_report(reader, sample_type):
             torch.from_numpy(k_normed_gpu_cpu.copy()).unsqueeze(0),
             positions_cpu_torch,
         ).numpy()
+        _, q_debug_gpu = _ltx2_video_rope_torch(
+            q_normed_gpu.unsqueeze(0), positions_gpu, return_debug=True
+        )
+        _, q_debug_cpu = _ltx2_video_rope_torch(
+            torch.from_numpy(q_normed_gpu_cpu.copy()).unsqueeze(0),
+            positions_cpu_torch, return_debug=True
+        )
+        _, k_debug_gpu = _ltx2_video_rope_torch(
+            k_normed_gpu.unsqueeze(0), positions_gpu, return_debug=True
+        )
+        _, k_debug_cpu = _ltx2_video_rope_torch(
+            torch.from_numpy(k_normed_gpu_cpu.copy()).unsqueeze(0),
+            positions_cpu_torch, return_debug=True
+        )
         q_rope_numpy_same_input = _ltx2_video_rope_numpy(
             q_normed_gpu_cpu[None, ...], positions
         )
@@ -826,6 +849,28 @@ def _real_qk_rope_report(reader, sample_type):
             cuda_fp64_trig = q_rope_cuda_fp64_trig if label == "Q" else k_rope_cuda_fp64_trig
             cuda_fp64_numpy_diff = float(np.max(np.abs(cuda_fp64_trig - numpy_same_input)))
             cuda_fp64_cpu_torch_diff = float(np.max(np.abs(cuda_fp64_trig - cpu_torch_rope)))
+            debug_gpu = q_debug_gpu if label == "Q" else k_debug_gpu
+            debug_cpu = q_debug_cpu if label == "Q" else k_debug_cpu
+            position_midpoint_diff = float(np.max(np.abs(
+                debug_gpu["position_midpoints"].detach().cpu().numpy()
+                - debug_cpu["position_midpoints"].detach().cpu().numpy()
+            )))
+            fractional_diff = float(np.max(np.abs(
+                debug_gpu["fractional"].detach().cpu().numpy()
+                - debug_cpu["fractional"].detach().cpu().numpy()
+            )))
+            frequency_diff = float(np.max(np.abs(
+                debug_gpu["freqs"].detach().cpu().numpy()
+                - debug_cpu["freqs"].detach().cpu().numpy()
+            )))
+            cosine_diff = float(np.max(np.abs(
+                debug_gpu["cos_freq"].detach().cpu().numpy()
+                - debug_cpu["cos_freq"].detach().cpu().numpy()
+            )))
+            sine_diff = float(np.max(np.abs(
+                debug_gpu["sin_freq"].detach().cpu().numpy()
+                - debug_cpu["sin_freq"].detach().cpu().numpy()
+            )))
             passed = bool(np.allclose(actual, reference, rtol=1e-4, atol=1e-4))
             lines.extend([
                 f"TOKEN COUNT: {token_count} | PROJECTION: {label}",
@@ -837,6 +882,11 @@ def _real_qk_rope_report(reader, sample_type):
                 f"ROPE CPU TORCH vs NUMPY (SAME INPUT) MAX ABS DIFFERENCE: {cpu_torch_numpy_diff:.9g}",
                 f"ROPE CUDA FP64 TRIG vs NUMPY (SAME INPUT) MAX ABS DIFFERENCE: {cuda_fp64_numpy_diff:.9g}",
                 f"ROPE CUDA FP64 TRIG vs CPU TORCH MAX ABS DIFFERENCE: {cuda_fp64_cpu_torch_diff:.9g}",
+                f"ROPE POSITION MIDPOINT CUDA vs CPU MAX ABS DIFFERENCE: {position_midpoint_diff:.9g}",
+                f"ROPE FRACTIONAL POSITION CUDA vs CPU MAX ABS DIFFERENCE: {fractional_diff:.9g}",
+                f"ROPE ANGLE/FREQUENCY CUDA vs CPU MAX ABS DIFFERENCE: {frequency_diff:.9g}",
+                f"ROPE COSINE COEFFICIENT CUDA vs CPU MAX ABS DIFFERENCE: {cosine_diff:.9g}",
+                f"ROPE SINE COEFFICIENT CUDA vs CPU MAX ABS DIFFERENCE: {sine_diff:.9g}",
             ])
             if label in tiled_projection_diffs:
                 lines.append(
