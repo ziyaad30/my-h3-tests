@@ -386,8 +386,8 @@ def _kquant_reference_compare_report(reader, sample_type):
         "  transformer operation, or model inference.",
     ]
     if not passed:
-        raise ValueError("\\n".join(lines))
-    return "\\n".join(lines)
+        raise ValueError("\n".join(lines))
+    return "\n".join(lines)
 
 
 def _kquant_full_tensor_compare_report(reader, sample_type, chunk_blocks=256):
@@ -463,7 +463,7 @@ def _kquant_full_tensor_compare_report(reader, sample_type, chunk_blocks=256):
                 )
             local_finite = np.isfinite(local_values)
             reference_finite = np.isfinite(reference_values)
-            finite_count += int(local_finite.sum() & reference_finite.sum())
+            finite_count += int(local_values.size)
             if not local_finite.all() or not reference_finite.all():
                 raise ValueError(f"Non-finite decoded value in chunk starting at block {first_block}")
 
