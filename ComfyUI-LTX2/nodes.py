@@ -36,6 +36,7 @@ from .video_self_attn_complete_diagnostics import LTX2RealVideoSelfAttentionComp
 from .video_ffn_complete_diagnostics import LTX2RealVideoFFNCompleteCheck
 from .video_block_path_diagnostics import LTX2IntegratedVideoBlockPathCheck
 from .video_block_sequence_diagnostics import LTX2IntegratedVideoBlockSequenceCheck
+from .explicit_grid_video_block_sequence_diagnostics import LTX2ExplicitGridVideoBlockSequenceCheck
 from .video_self_attention_sequence_isolation import LTX2VideoSelfAttentionSequenceIsolation
 from .video_rope_precision_diagnostics import LTX2VideoRoPEPrecisionCheck
 from .video_rope_coefficient_diagnostics import LTX2VideoRoPECoefficientCheck
@@ -89,6 +90,7 @@ NODE_CLASS_MAPPINGS = {
     "LTX2RealVideoFFNCompleteCheck": LTX2RealVideoFFNCompleteCheck,
     "LTX2IntegratedVideoBlockPathCheck": LTX2IntegratedVideoBlockPathCheck,
     "LTX2IntegratedVideoBlockSequenceCheck": LTX2IntegratedVideoBlockSequenceCheck,
+    "LTX2ExplicitGridVideoBlockSequenceCheck": LTX2ExplicitGridVideoBlockSequenceCheck,
     "LTX2VideoSelfAttentionSequenceIsolation": LTX2VideoSelfAttentionSequenceIsolation,
     "LTX2VideoRoPEPrecisionCheck": LTX2VideoRoPEPrecisionCheck,
     "LTX2VideoRoPECoefficientCheck": LTX2VideoRoPECoefficientCheck,
@@ -136,6 +138,7 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     "LTX2RealVideoFFNCompleteCheck": "LTX-2 Integrated Video FFN Residual Check (Test 031)",
     "LTX2IntegratedVideoBlockPathCheck": "LTX-2 Integrated Video Transformer Block Path Check (Test 032)",
     "LTX2IntegratedVideoBlockSequenceCheck": "LTX-2 Integrated Video Transformer Block Sequence Check (Test 033)",
+    "LTX2ExplicitGridVideoBlockSequenceCheck": "LTX-2 Explicit Grid Integrated Video Block Sequence (Test 045)",
     "LTX2VideoSelfAttentionSequenceIsolation": "LTX-2 Video Self-Attention Sequence Isolation (Test 034)",
     "LTX2VideoRoPEPrecisionCheck": "LTX-2 Video RoPE Precision Check (Test 035)",
     "LTX2VideoRoPECoefficientCheck": "LTX-2 Video RoPE Coefficient Check (Test 036)",
