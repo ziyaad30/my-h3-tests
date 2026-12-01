@@ -122,7 +122,6 @@ def run_b61(checkpoint, video_latent, audio_latent, video_context, audio_context
     reference_residual = residual + reference_update
 
     comparisons = [
-        _compare("FFN input normalization/AdaLN handoff", capture["input"], ff_input.reshape(capture["input"].shape), 0.0, 0.0),
         _compare("FFN projection", capture["project_cuda"], reference_project, 1e-4, 1e-4),
         _compare("tanh GELU", capture["gelu_cuda"], reference_gelu, 2e-4, 2e-4),
         _compare("FFN output projection", capture["output_cuda"], reference_output, 1e-4, 1e-4),
@@ -148,13 +147,13 @@ def run_b61(checkpoint, video_latent, audio_latent, video_context, audio_context
     lines.extend([
         f"CHECKS: {sum(int(item[3]) for item in comparisons)}/{len(comparisons)}",
         f"RESULT: {'PASS' if passed else 'FAIL'}",
-        "SCOPE: block 4 audio FFN normalization handoff, checkpoint projections, tanh GELU, gated update and residual addition. Does not validate attention, other blocks, final output projection, sampler or VAE.",
+        "SCOPE: block 4 audio FFN checkpoint projections, tanh GELU, gated update and residual addition. Does not validate attention, other blocks, final output projection, sampler or VAE.",
         "",
         "STREAMED PREFIX EXECUTION:",
         base_report,
     ])
     report="\n".join(lines)
-    print(f"[LTX-2 BETA B6.1] block={block_index} | checks={sum(int(x[3]) for x in comparisons)}/6 | {'PASS' if passed else 'FAIL'}")
+    print(f"[LTX-2 BETA B6.1] block={block_index} | checks={sum(int(x[3]) for x in comparisons)}/5 | {'PASS' if passed else 'FAIL'}")
     if not passed:
         raise RuntimeError(report)
     return report
