@@ -216,3 +216,10 @@ Adds **LTX-2 Real Video AdaLN Timestep Check (Test 028)**. It reads the actual v
 
 The deterministic test timesteps are scaled by the official LTX-2 default multiplier of 1000. This checks the complete video AdaLN modulation network against a NumPy CPU reference, but does not claim to reproduce a sampler's timestep schedule or validate the complete transformer block. The checkpoint's F32/BF16 tensors are read as FP32 for this diagnostic; CUDA is required and there is no CPU fallback.
 
+
+
+### Test 029 — Real Video Self-Attention AdaLN and Gated Residual
+
+Adds **LTX-2 Real Video Self-Attention AdaLN Check (Test 029)**. It uses the actual checkpoint timestep MLP, final AdaLN projection, and block 10 scale-shift table to generate modulation values, then validates self-attention shift/scale application (groups 0 and 1), full-width unweighted RMSNorm, and the group-2 gated residual against an independent NumPy reference.
+
+The attention output is deterministic synthetic data in this isolated check. Actual Q/K/V projections, Q/K RMSNorm, video RoPE, attention, and output projection are validated separately by Test 024. This test bridges those checks but does not yet execute the combined self-attention residual stage or a complete transformer block. Run it from **LTX-2/Diagnostics**. CUDA is required; there is no CPU fallback.
