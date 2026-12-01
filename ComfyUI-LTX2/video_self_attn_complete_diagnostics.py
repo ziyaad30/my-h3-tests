@@ -45,14 +45,17 @@ def _real_video_self_attention_complete_report(reader, sample_type):
     weight_names["OUT"], bias_names["OUT"] = out_weight, out_bias
     norm_names = {"Q": prefix + ".q_norm.weight", "K": prefix + ".k_norm.weight"}
 
+    decoder_map = {"Q3_K": Q3_K, "Q5_K": Q5_K}
     layers, quant_types = {}, {}
     for key, name in weight_names.items():
         layer = LTX2KQuantLinear.from_gguf(reader, name)
         if (layer.in_features, layer.out_features) != (4096, 4096):
             raise ValueError(f"{name} must be 4096x4096; got {layer.in_features}x{layer.out_features}.")
         layers[key], quant_types[key] = layer, layer.quant_type
-        if layer.quant_type != sample_type:
-            raise ValueError(f"{name} is {layer.quant_type}, selected {sample_type}.")
+        if layer.quant_type not in decoder_map:
+            raise ValueError(f"{name} uses unsupported quantization {layer.quant_type}; Test 030 supports Q3_K/Q5_K.")
+    if quant_types["Q"] != sample_type:
+        raise ValueError(f"Selected {sample_type}, but block {block_id} Q projection is {quant_types['Q']}.")
 
     biases, bias_types = {}, {}
     for key, name in bias_names.items():
@@ -94,7 +97,6 @@ def _real_video_self_attention_complete_report(reader, sample_type):
         for k, v in ada_arrays.items() if k != "TABLE"
     }
     table_gpu = torch.from_numpy(table_cpu.copy()).to(device=device)
-    decoder_map = {"Q3_K": Q3_K, "Q5_K": Q5_K}
     heads, head_dim = 32, 128
     timestep = np.float32(0.5 * 1000.0)
 
