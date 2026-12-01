@@ -572,8 +572,8 @@ def _real_video_text_cross_attention_report(reader, sample_type):
     ])
     if failures:
         lines.append("FAILED STAGES: " + "; ".join(failures))
-        raise ValueError("\\n".join(lines))
-    return "\\n".join(lines)
+        raise ValueError("\n".join(lines))
+    return "\n".join(lines)
 
 
 class LTX2RealVideoTextCrossAttentionCheck(LTX2GGUFInspect):
