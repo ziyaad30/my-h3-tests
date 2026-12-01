@@ -134,3 +134,10 @@ Run both **Q3_K** and **Q5_K** separately from **LTX-2/Diagnostics**. Test 016 i
 Adds **LTX-2 Fused K-Quant Triton Batched Linear (Test 017)**. It applies the selected packed Q3_K or Q5_K projection to four distinct input vectors in a single two-dimensional Triton launch. The kernel decodes the packed weights on the GPU and writes a four-row output matrix; it does not allocate a decoded FP32 weight matrix on the GPU.
 
 The reference independently decodes row-aligned weight chunks with `gguf-py` and computes the four-vector matrix product with NumPy on the CPU. Results are compared with `rtol=1e-4` and `atol=1e-4`. Run Q3_K and Q5_K separately. This validates a batched quantized linear operation only; it does not yet validate transformer block execution, performance, or model inference.
+
+
+### Test 018 — Reusable Packed K-Quant Linear Token Sweep
+
+Adds **LTX-2 Fused K-Quant Triton Token Sweep (Test 018)** and extracts the packed-weight launch into a reusable `_fused_kquant_linear` operation. The operation accepts packed Q3_K/Q5_K weights, a two-dimensional input matrix shaped `[tokens, input_features]`, and an output matrix shaped `[tokens, output_features]`.
+
+The ComfyUI test runs the same projection at 1, 4, 16, and 64 tokens and compares each result against independent row-chunk decoding with `gguf-py` plus NumPy matrix multiplication. It reports correctness for each token count. This is still a single linear projection test: it does not yet measure representative transformer throughput, reuse decoded weights across token vectors inside a Triton program, or execute a transformer block.
