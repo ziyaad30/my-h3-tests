@@ -178,7 +178,8 @@ class LTX2StructureInspect(LTX2GGUFInspect):
         reader = GGUFReader(_resolve_diffusion_gguf(checkpoint))
         report = _structure_report(reader)
         print("[LTX-2 TEST 002] Transformer structure inspection passed")
-        print(f"[LTX-2 TEST 002] {len(reader.tensors)} tensors | {len(set(re.search(r'(?:^|\\.)transformer_blocks\\.(\\d+)\\.', t[0]).group(1) for t in reader.tensors if re.search(r'(?:^|\\.)transformer_blocks\\.(\\d+)\\.', t[0])))} blocks")
+        block_count = len({int(match.group(1)) for tensor in reader.tensors if (match := re.search(r"(?:^|\\.)transformer_blocks\\.(\\d+)\\.", tensor[0]))})
+        print(f"[LTX-2 TEST 002] {len(reader.tensors)} tensors | {block_count} blocks")
         return {"ui": {"text": [report]}, "result": (report,)}
 
 
