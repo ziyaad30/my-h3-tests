@@ -50,3 +50,12 @@ Run it from **LTX-2/Diagnostics** using the same checkpoint dropdown. Console ou
 Adds **LTX-2 Reference Architecture (Test 005)**. This compares all six attention modules' checkpoint projection dimensions against the official Lightricks transformer configuration and documents the official block execution order. The 32-head video/audio configurations are reference defaults; projection shapes validate the inner dimensions but do not independently encode head counts. The node reads only the GGUF tensor directory and does not load weights or run inference.
 
 The upstream reference is `Lightricks/LTX-2`, specifically `packages/ltx-core/src/ltx_core/model/transformer/transformer.py` and `model.py`.
+
+
+## Sixth milestone: Test 006
+
+Adds **LTX-2 Reference Operations Audit (Test 006)**. This diagnostic documents the upstream LTX-2 transformer operation semantics alongside the checkpoint's GGUF metadata and Q/K normalization tensor inventory. It covers reference video/audio head configurations, RoPE defaults and positional grids, RMSNorm placement, attention projections, AdaLN modulation, gated residuals, cross-modal snapshots, and FFN activation/expansion.
+
+Important: upstream defaults are explicitly labelled as reference defaults, not checkpoint metadata. The node reports matching configuration metadata when present and does not infer missing settings from tensor shapes. It reads only the GGUF header and tensor directory; it does not read tensor payloads, load weights, or run inference.
+
+Run **LTX-2 Reference Operations Audit (Test 006)** from **LTX-2/Diagnostics** using the same checkpoint dropdown.
