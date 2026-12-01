@@ -21,6 +21,7 @@ from .payload_diagnostics import (
 from .triton_kquant import (
     LTX2FusedKQuantTritonMatVec,
     LTX2FusedKQuantTritonBatchedLinear,
+    LTX2FusedKQuantTritonTokenSweep,
 )
 
 NODE_CLASS_MAPPINGS = {
@@ -41,6 +42,7 @@ NODE_CLASS_MAPPINGS = {
     "LTX2TritonCUDACapability": LTX2TritonCUDACapability,
     "LTX2FusedKQuantTritonMatVec": LTX2FusedKQuantTritonMatVec,
     "LTX2FusedKQuantTritonBatchedLinear": LTX2FusedKQuantTritonBatchedLinear,
+    "LTX2FusedKQuantTritonTokenSweep": LTX2FusedKQuantTritonTokenSweep,
 }
 
 NODE_DISPLAY_NAME_MAPPINGS = {
@@ -61,4 +63,5 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     "LTX2TritonCUDACapability": "LTX-2 Triton CUDA Capability (Test 015)",
     "LTX2FusedKQuantTritonMatVec": "LTX-2 Fused K-Quant Triton MatVec (Test 016)",
     "LTX2FusedKQuantTritonBatchedLinear": "LTX-2 Fused K-Quant Triton Batched Linear (Test 017)",
+    "LTX2FusedKQuantTritonTokenSweep": "LTX-2 Fused K-Quant Triton Token Sweep (Test 018)",
 }
