@@ -34,9 +34,9 @@ try:
             lane = in_block % 16
 
             ql_byte = _tl.load(
-                weights_ptr + block_base + 32 + (group % 8) * 32 + lane
+                weights_ptr + block_base + 32 + (group // 8) * 32 + (group % 2) * 16 + lane
             ).to(_tl.int32)
-            ql = (ql_byte >> ((group // 8) * 2)) & 3
+            ql = (ql_byte >> (((group // 2) % 4) * 2)) & 3
 
             hmask_byte = _tl.load(
                 weights_ptr + block_base + lane + (group % 2) * 16
@@ -69,7 +69,7 @@ try:
             ql = (ql_byte >> ((group % 2) * 4)) & 15
 
             qh_byte = _tl.load(
-                weights_ptr + block_base + 16 + group * 32 + lane
+                weights_ptr + block_base + 16 + lane
             ).to(_tl.int32)
             qh = (qh_byte >> group) & 1
             q = ql | (qh << 4)
