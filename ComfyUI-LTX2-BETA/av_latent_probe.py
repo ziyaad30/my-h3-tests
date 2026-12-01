@@ -72,7 +72,8 @@ def run_b51(checkpoint, video_latent, audio_latent, video_context, audio_context
             attention_mask, block_start, block_count, blocks_per_chunk,
             timestep, frame_rate, causal_temporal_positioning,
             reference_block=None, reference_capture=None,
-            video_ffn_reference_capture=None, final_output_callback=None):
+            video_ffn_reference_capture=None, final_output_callback=None,
+            progress_callback=None):
     if not torch.cuda.is_available():
         raise RuntimeError("B5.1 requires CUDA; CPU fallback is disabled")
     if not (0 <= block_start < 48 and 1 <= block_count <= 48 and block_start + block_count <= 48):
@@ -136,7 +137,7 @@ def run_b51(checkpoint, video_latent, audio_latent, video_context, audio_context
     counts, clear_count, block_ids = {}, 0, []
     block_rms = []
     audio_stage_rms = []
-    pbar = ProgressBar(block_count)
+    pbar = ProgressBar(block_count) if progress_callback is None else None
     with torch.inference_mode():
         for i in range(block_count):
             idx = block_start + i
@@ -163,7 +164,10 @@ def run_b51(checkpoint, video_latent, audio_latent, video_context, audio_context
                 vo.float().square().mean().sqrt().item(),
                 ao.float().square().mean().sqrt().item(),
             ))
-            pbar.update_absolute(i + 1)
+            if progress_callback is None:
+                pbar.update_absolute(i + 1)
+            else:
+                progress_callback(idx)
             del bw
             if (i + 1) % blocks_per_chunk == 0 or i + 1 == block_count:
                 torch.cuda.synchronize()
