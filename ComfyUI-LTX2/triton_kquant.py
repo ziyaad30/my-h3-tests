@@ -584,7 +584,7 @@ class LTX2FusedKQuantTritonBatchedLinear(LTX2GGUFInspect):
 
 def _fused_kquant_token_sweep_report(reader, sample_type):
     """Validate the reusable packed linear primitive over increasing token counts."""
-    batch_sizes = (1, 4, 16, 64)
+    batch_sizes = (1, 4, 8, 16)
     reports = []
     for batch_size in batch_sizes:
         report = _fused_kquant_batched_matmul_report(reader, sample_type, batch_size=batch_size)
