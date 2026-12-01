@@ -43,3 +43,10 @@ Use the same GGUF dropdown. The STRING output contains the inventory; the consol
 Adds **LTX-2 Architecture Audit (Test 004)**. It turns the GGUF tensor directory into a dimension-oriented block blueprint: expected module presence across blocks, attention projection shapes, FFN shapes, modulation paths, and top-level conditioning/projection tensors. Dimensions are explicitly reported in GGUF file order. It does not load tensor payloads or run inference, and it does not claim to determine attention head counts, RoPE details, operation ordering, or gate equations.
 
 Run it from **LTX-2/Diagnostics** using the same checkpoint dropdown. Console output is limited to the versioned test line and tensor/block counts.
+
+
+## Fifth milestone: Test 005
+
+Adds **LTX-2 Reference Architecture (Test 005)**. This compares all six attention modules' checkpoint projection dimensions against the official Lightricks transformer configuration and documents the official block execution order. The 32-head video/audio configurations are reference defaults; projection shapes validate the inner dimensions but do not independently encode head counts. The node reads only the GGUF tensor directory and does not load weights or run inference.
+
+The upstream reference is `Lightricks/LTX-2`, specifically `packages/ltx-core/src/ltx_core/model/transformer/transformer.py` and `model.py`.
