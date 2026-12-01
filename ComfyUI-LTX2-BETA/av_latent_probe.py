@@ -101,6 +101,10 @@ def run_b51(checkpoint, video_latent, audio_latent, video_context, audio_context
 
     # One GGUF matrix at a time; only the currently executing block is resident.
     first = GGUFBlockWeights(reader, block_start)
+    ffn_shape_report = "; ".join(
+        f"{name}: proj GGUF {list(shapes[0])}, out GGUF {list(shapes[1])}"
+        for name, shapes in sorted(first.ffn_shapes.items())
+    )
     video = first.global_linear("patchify_proj.weight", vt, 128, VIDEO_DIM)
     audio = first.global_linear("audio_patchify_proj.weight", at, 128, AUDIO_DIM)
     vctx = video_context.to("cuda", torch.float32).contiguous()
@@ -129,12 +133,18 @@ def run_b51(checkpoint, video_latent, audio_latent, video_context, audio_context
     from comfy.utils import ProgressBar
     counts, clear_count, block_ids = {}, 0, []
     block_rms = []
+    audio_stage_rms = []
     pbar = ProgressBar(block_count)
     with torch.inference_mode():
         for i in range(block_count):
             idx = block_start + i
             bw = GGUFBlockWeights(reader, idx)
-            vo, ao = bw.forward(vo, ao, vctx, actx, mask, vpe, ape, vcross, across, modulation=modulation)
+            stage_trace = {}
+            vo, ao = bw.forward(
+                vo, ao, vctx, actx, mask, vpe, ape, vcross, across,
+                modulation=modulation, stage_trace=stage_trace,
+            )
+            audio_stage_rms.append((idx, stage_trace))
             for kind, count in bw.quant_counts.items():
                 counts[kind] = counts.get(kind, 0) + count
             block_ids.append(idx)
@@ -168,8 +178,14 @@ def run_b51(checkpoint, video_latent, audio_latent, video_context, audio_context
         f"TIMESTEP: {timestep:.6g} normalized | LTX multiplier=1000 | AdaLN 6+6; AV cross 4+1+4+1",
         f"RoPE: actual latent-derived start/end coordinates | FPS={frame_rate:g} | causal={bool(causal_temporal_positioning)}",
         f"REAL PROJECTIONS: {sum(counts.values())} | formats: {quant}",
+        f"FFN GGUF SHAPES (input, output): {ffn_shape_report}",
         "PER-BLOCK RMS TRACE (block | video | audio):",
         *[f"  {idx:02d} | {vrms:.7g} | {arms:.7g}" for idx, vrms, arms in block_rms],
+        "AUDIO SUB-STAGE RMS (block | after self-attn | after text-attn | after video-to-audio | after FFN):",
+        *[
+            f"  {idx:02d} | " + " | ".join(f"{trace.get(key, float('nan')):.7g}" for key in ("audio_self", "audio_text", "audio_v2a", "audio_ffn"))
+            for idx, trace in audio_stage_rms
+        ],
         f"VIDEO OUTPUT: {tuple(vo.shape)} | finite=True | RMS={vo.square().mean().sqrt().item():.7g}",
         f"AUDIO OUTPUT: {tuple(ao.shape)} | finite=True | RMS={ao.square().mean().sqrt().item():.7g}",
         f"TOTAL B5.1 TIME: {elapsed:.3f} ms | CUDA PEAK ALLOCATED: {peak:.1f} MiB",
