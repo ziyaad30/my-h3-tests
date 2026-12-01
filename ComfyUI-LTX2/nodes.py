@@ -16,6 +16,7 @@ from .payload_diagnostics import (
     LTX2KQuantFullTensorCompare,
     LTX2KQuantStreamingMatVec,
     LTX2KQuantCUDAMatVec,
+    LTX2TritonCUDACapability,
 )
 
 NODE_CLASS_MAPPINGS = {
@@ -33,6 +34,7 @@ NODE_CLASS_MAPPINGS = {
     "LTX2KQuantFullTensorCompare": LTX2KQuantFullTensorCompare,
     "LTX2KQuantStreamingMatVec": LTX2KQuantStreamingMatVec,
     "LTX2KQuantCUDAMatVec": LTX2KQuantCUDAMatVec,
+    "LTX2TritonCUDACapability": LTX2TritonCUDACapability,
 }
 
 NODE_DISPLAY_NAME_MAPPINGS = {
@@ -50,4 +52,5 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     "LTX2KQuantFullTensorCompare": "LTX-2 K-Quant Full-Tensor Compare (Test 012)",
     "LTX2KQuantStreamingMatVec": "LTX-2 K-Quant Streaming MatVec (Test 013)",
     "LTX2KQuantCUDAMatVec": "LTX-2 K-Quant CUDA MatVec (Test 014)",
+    "LTX2TritonCUDACapability": "LTX-2 Triton CUDA Capability (Test 015)",
 }
