@@ -56,7 +56,7 @@ try:
             d_lo = _tl.load(weights_ptr + block_base + 108).to(_tl.int32)
             d_hi = _tl.load(weights_ptr + block_base + 109).to(_tl.int32)
             d_bits = d_lo | (d_hi << 8)
-            d = d_bits.to(_tl.float16, bitcast=True).to(_tl.float32)
+            d = d_bits.to(_tl.uint16).to(_tl.float16, bitcast=True).to(_tl.float32)
             decoded = d * scale.to(_tl.float32) * (ql - (qh << 2)).to(_tl.float32)
 
         else:  # Q5_K
@@ -96,8 +96,8 @@ try:
             dm_hi = _tl.load(weights_ptr + block_base + 3).to(_tl.int32)
             d_bits = d0_lo | (d0_hi << 8)
             dm_bits = dm_lo | (dm_hi << 8)
-            d = d_bits.to(_tl.float16, bitcast=True).to(_tl.float32)
-            dmin = dm_bits.to(_tl.float16, bitcast=True).to(_tl.float32)
+            d = d_bits.to(_tl.uint16).to(_tl.float16, bitcast=True).to(_tl.float32)
+            dmin = dm_bits.to(_tl.uint16).to(_tl.float16, bitcast=True).to(_tl.float32)
             decoded = d * scale.to(_tl.float32) * q.to(_tl.float32) - dmin * minimum.to(_tl.float32)
 
         x = _tl.load(vector_ptr + col)
