@@ -324,7 +324,7 @@ def _read_gguf_float_vector(reader, tensor_name):
 
 
 def _real_q_projection_norm_report(reader, sample_type):
-    """Exercise a real checkpoint Q projection, its stored bias, and per-head RMSNorm."""
+    """Exercise a real checkpoint Q projection, its stored bias, and full-width Q RMSNorm."""
     import numpy as np
     import torch
     from gguf.quants import Q3_K, Q5_K
@@ -349,8 +349,14 @@ def _real_q_projection_norm_report(reader, sample_type):
     heads, head_dim = 32, 128
     if layer.out_features != heads * head_dim:
         raise ValueError(f"Q projection width {layer.out_features} does not match {heads} x {head_dim}.")
-    if norm.shape != (head_dim,):
-        raise ValueError(f"Expected per-head Q RMSNorm weight shape {(head_dim,)}, got {norm.shape}.")
+    # LTX-2 defines q_norm as RMSNorm(inner_dim), before the attention
+    # backend reshapes the projected vectors into heads. For video attn1,
+    # inner_dim is 4096; this is not a separate 128-value norm per head.
+    if norm.shape != (layer.out_features,):
+        raise ValueError(
+            f"Expected full-width Q RMSNorm weight shape {(layer.out_features,)}, "
+            f"got {norm.shape}."
+        )
 
     tensor_entry = next(item for item in reader.tensors if item[0] == weight_name)
     absolute_offset = reader.data_offset + int(tensor_entry[3])
@@ -383,8 +389,8 @@ def _real_q_projection_norm_report(reader, sample_type):
             input_gpu = torch.from_numpy(input_cpu.copy()).to(device=device)
             projected_gpu = layer(input_gpu, bias=bias_gpu)
             actual = torch.nn.functional.rms_norm(
-                projected_gpu.reshape(token_count, heads, head_dim),
-                (head_dim,), weight=norm_gpu, eps=1e-6,
+                projected_gpu,
+                (layer.out_features,), weight=norm_gpu, eps=1e-6,
             ).cpu().numpy()
 
             projected_cpu = np.empty((token_count, rows), dtype=np.float32)
@@ -401,10 +407,9 @@ def _real_q_projection_norm_report(reader, sample_type):
                 first_row = first_block // blocks_per_row
                 projected_cpu[:, first_row:first_row + decoded.shape[0]] = input_cpu @ decoded.T
             projected_cpu += bias[None, :]
-            heads_cpu = projected_cpu.reshape(token_count, heads, head_dim)
-            mean_square = np.mean(heads_cpu * heads_cpu, axis=-1, keepdims=True)
-            reference = heads_cpu * (1.0 / np.sqrt(mean_square + np.float32(1e-6)))
-            reference *= norm[None, None, :]
+            mean_square = np.mean(projected_cpu * projected_cpu, axis=-1, keepdims=True)
+            reference = projected_cpu * (1.0 / np.sqrt(mean_square + np.float32(1e-6)))
+            reference *= norm[None, :]
 
             delta = np.abs(actual - reference)
             max_abs = float(delta.max())
@@ -423,8 +428,9 @@ def _real_q_projection_norm_report(reader, sample_type):
     lines.extend([
         "VALIDATION SCOPE:",
         "  Uses the actual checkpoint Q projection, stored projection bias, and stored",
-        "  per-head Q RMSNorm weight. The independent reference decodes packed weights",
-        "  with gguf-py and performs projection plus RMSNorm with NumPy on CPU.",
+        "  full-width Q RMSNorm weight (4096 values, applied before head reshaping).",
+        "  The independent reference decodes packed weights with gguf-py and performs",
+        "  projection plus RMSNorm with NumPy on CPU.",
         "  This does not yet validate RoPE, attention, residuals, or a full transformer block.",
     ])
     return "\\n".join(lines)
