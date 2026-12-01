@@ -43,4 +43,4 @@ class LTX2ResolutionInfo:
             suggested_use = "High resolution"
 
         resolution = f"{width} × {height}"
-        return (resolution, round(megapixels, 4), suggested_use)
+        return (resolution, round(megapixels, 2), suggested_use)
