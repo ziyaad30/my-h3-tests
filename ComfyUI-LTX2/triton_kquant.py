@@ -649,6 +649,162 @@ def _fused_kquant_batched_matmul_report(reader, sample_type, batch_size=4, refer
     return "\n".join(lines)
 
 
+def _benchmark_kquant_kernel(torch, launch, device, warmup=10, iterations=50, rounds=5):
+    """Measure GPU execution with CUDA events; return per-call milliseconds."""
+    for _ in range(warmup):
+        launch()
+    torch.cuda.synchronize(device)
+    samples = []
+    for _ in range(rounds):
+        start = torch.cuda.Event(enable_timing=True)
+        end = torch.cuda.Event(enable_timing=True)
+        start.record()
+        for _ in range(iterations):
+            launch()
+        end.record()
+        end.synchronize()
+        samples.append(start.elapsed_time(end) / iterations)
+    return sorted(samples)[len(samples) // 2]
+
+
+def _fused_kquant_benchmark_report(reader, sample_type):
+    """Compare Test 017 and Test 019 GPU kernel latency on identical inputs."""
+    import numpy as np
+    import torch
+
+    if not torch.cuda.is_available():
+        raise RuntimeError("Test 020 requires CUDA; CPU fallback is disabled.")
+    if _LTX2_FUSED_KQUANT_BATCH_KERNEL is None or _LTX2_FUSED_KQUANT_TILED_KERNEL is None:
+        raise RuntimeError("Test 020 requires both the Test 017 and Test 019 Triton kernels.")
+
+    choices = {"Q3_K": (11, 110), "Q5_K": (13, 176)}
+    if sample_type not in choices:
+        raise ValueError(f"Unsupported quantization type: {sample_type}")
+    quant_kind, block_bytes = choices[sample_type]
+    suffix = "attn1.to_q.weight"
+    candidates = [
+        item for item in reader.tensors
+        if (item[0] == suffix or item[0].endswith("." + suffix))
+        and item[2] == quant_kind
+    ]
+    if not candidates:
+        raise ValueError(f"No {sample_type} tensor found matching {suffix}")
+    name, dims, ggml_type, relative_offset = candidates[0]
+    if len(dims) != 2:
+        raise ValueError(f"Expected a 2D projection matrix, got dimensions {list(dims)}")
+    columns, rows = int(dims[0]), int(dims[1])
+    if columns <= 0 or columns & (columns - 1) or columns % 256:
+        raise ValueError(f"Unsupported input width for Test 020: {columns}")
+    blocks_per_row = columns // 256
+    payload_size = reader.tensor_nbytes(dims, ggml_type)
+    total_blocks = rows * blocks_per_row
+    absolute_offset = reader.data_offset + int(relative_offset)
+    if payload_size != total_blocks * block_bytes:
+        raise ValueError("Tensor payload size does not match its quantization block layout.")
+    if absolute_offset < reader.data_offset or absolute_offset + payload_size > reader.file_size:
+        raise ValueError(f"Tensor payload range is outside the GGUF file: {name}")
+    with open(reader.path, "rb") as f:
+        f.seek(absolute_offset)
+        encoded = f.read(payload_size)
+    if len(encoded) != payload_size:
+        raise ValueError(f"Short tensor read: expected {payload_size}, got {len(encoded)}")
+
+    device = torch.device("cuda")
+    gpu_name = torch.cuda.get_device_name(device)
+    capability = torch.cuda.get_device_capability(device)
+    packed_gpu = torch.from_numpy(np.frombuffer(encoded, dtype=np.uint8).copy()).to(device=device)
+    lines = [
+        f"FILE: {os.path.basename(reader.path)}",
+        "TEST 020 | Test 017 vs Test 019 Triton kernel benchmark",
+        f"QUANTIZATION: {sample_type}",
+        f"CUDA DEVICE: {gpu_name}",
+        f"COMPUTE CAPABILITY: {capability[0]}.{capability[1]}",
+        f"PYTORCH VERSION: {torch.__version__}",
+        f"TRITON VERSION: {_triton.__version__}",
+        f"TENSOR: {name}",
+        f"GGUF DIMENSIONS: {list(dims)}",
+        f"LOGICAL WEIGHT MATRIX: {rows} output features x {columns} input features",
+        f"PACKED WEIGHTS RESIDENT ON GPU: {payload_size} bytes",
+        "TIMING METHOD: CUDA events; GPU execution only; no CPU reference or file I/O in timed region",
+        "WARMUP LAUNCHES PER KERNEL: 10",
+        "TIMED LAUNCHES PER ROUND: 50",
+        "ROUNDS PER KERNEL: 5; reported latency is the median round time per launch",
+        "",
+    ]
+    for batch_size in (1, 4, 8, 16):
+        indices = np.arange(columns, dtype=np.float32)
+        matrix = np.stack([
+            np.sin(indices * np.float32(0.013 + i * 0.001))
+            + np.cos(indices * np.float32(0.007 + i * 0.0007))
+            for i in range(batch_size)
+        ]).astype(np.float32, copy=False)
+        input_gpu = torch.from_numpy(matrix.copy()).to(device=device)
+        output_gpu = torch.empty((batch_size, rows), device=device, dtype=torch.float32)
+
+        def baseline():
+            _fused_kquant_linear(
+                packed_gpu, input_gpu, output_gpu, rows, columns, blocks_per_row,
+                quant_kind, block_bytes,
+            )
+
+        def tiled():
+            _fused_kquant_tiled_linear(
+                packed_gpu, input_gpu, output_gpu, rows, columns, blocks_per_row,
+                quant_kind, block_bytes, tile_tokens=4,
+            )
+
+        # Alternate measurement order to reduce systematic clock/order bias.
+        baseline_times, tiled_times = [], []
+        for round_index in range(5):
+            if round_index % 2 == 0:
+                baseline_times.append(_benchmark_kquant_kernel(torch, baseline, device, warmup=0, iterations=50, rounds=1))
+                tiled_times.append(_benchmark_kquant_kernel(torch, tiled, device, warmup=0, iterations=50, rounds=1))
+            else:
+                tiled_times.append(_benchmark_kquant_kernel(torch, tiled, device, warmup=0, iterations=50, rounds=1))
+                baseline_times.append(_benchmark_kquant_kernel(torch, baseline, device, warmup=0, iterations=50, rounds=1))
+        baseline_ms = float(np.median(baseline_times))
+        tiled_ms = float(np.median(tiled_times))
+        speedup = baseline_ms / tiled_ms if tiled_ms > 0 else float("inf")
+        baseline_tps = batch_size * 1000.0 / baseline_ms
+        tiled_tps = batch_size * 1000.0 / tiled_ms
+        lines.extend([
+            f"TOKEN COUNT: {batch_size}",
+            f"TEST 017 BASELINE MEDIAN: {baseline_ms:.6f} ms | {baseline_tps:.2f} tokens/s",
+            f"TEST 019 TILED MEDIAN: {tiled_ms:.6f} ms | {tiled_tps:.2f} tokens/s",
+            f"TILED SPEEDUP: {speedup:.4f}x",
+            "",
+        ])
+    lines.extend([
+        "BENCHMARK SCOPE:",
+        "  Both kernels use the same packed weight buffer, input values, output shape,",
+        "  GPU, and launch-count protocol. Packed-weight upload, input creation, CPU",
+        "  reference decoding, and host file I/O are excluded from timed regions.",
+        "  Results measure this isolated linear operation only, not transformer-layer",
+        "  throughput or end-to-end model inference.",
+    ])
+    return "\n".join(lines)
+
+
+class LTX2FusedKQuantTritonBenchmark(LTX2GGUFInspect):
+    RETURN_NAMES = ("fused_kquant_triton_benchmark",)
+    FUNCTION = "benchmark_fused_kquant_triton"
+    CATEGORY = "LTX-2/Diagnostics"
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        base = super().INPUT_TYPES()
+        base["required"]["sample_type"] = (["Q3_K", "Q5_K"],)
+        return base
+
+    def benchmark_fused_kquant_triton(self, checkpoint, sample_type):
+        if checkpoint.startswith("<no .gguf"):
+            raise FileNotFoundError("No .gguf files were found in ComfyUI's diffusion-model folders.")
+        reader = GGUFReader(_resolve_diffusion_gguf(checkpoint))
+        report = _fused_kquant_benchmark_report(reader, sample_type)
+        print(f"[LTX-2 TEST 020] {sample_type} Test 017 vs Test 019 benchmark completed")
+        return {"ui": {"text": [report]}, "result": (report,)}
+
+
 class LTX2FusedKQuantTritonBatchedLinear(LTX2GGUFInspect):
     RETURN_NAMES = ("fused_kquant_triton_batched_linear",)
     FUNCTION = "compare_fused_kquant_triton_batched_linear"
