@@ -98,3 +98,10 @@ Adds **LTX-2 Beta: Latent Patchify + Projection Numerical Reference (B5.3)**. Co
 ## B6 — Complete 48-block streamed AV forward
 
 Adds **LTX-2 Beta: Full 48-Block AV Forward (B6)**. Connect the same video/audio LATENT inputs and AV Text Connectors outputs used for B5.1. The node runs the complete checkpoint transformer range 0..47 with one block loaded/executed at a time and CUDA cache clearing after each block. It reuses the B5.1 latent patchification, checkpoint caption projections, timestep/AdaLN branches, latent-derived RoPE and AV block implementation. The setup block wrapper is released before the streamed transformer loop. This is the first complete 48-block forward gate; it does not yet apply the final video/audio output projections, distilled sampler schedule, latent unpatchification or VAE decode. Target-GPU execution pending.
+
+
+## B6 — User-run full-forward execution
+
+The user completed all 48 transformer blocks on the target setup. The run executed 1,344 real checkpoint projections (1,176 Q3_K and 168 Q5_K), cleared the CUDA cache 48 times, and took 80,218.961 ms. Finite outputs: video `[1,128,4096]` RMS 49.43737; audio `[1,9,2048]` RMS 1245.724. Peak CUDA allocation was 227.5 MiB. This is a complete forward execution, not a numerical-reference pass or generated video. The audio RMS is unusually high relative to the single-block B5.1 output, so per-block RMS inspection is required before sampler work.
+
+The streamed block loop now displays ComfyUI's native progress bar, updating once per completed block, and reports per-block video/audio RMS. Re-run B6 to obtain the activation stability trace.
