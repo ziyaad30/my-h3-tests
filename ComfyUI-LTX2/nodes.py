@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import re
+import struct
 from collections import Counter, defaultdict
 
 import folder_paths
@@ -128,6 +129,90 @@ def _structure_report(reader, max_samples=3):
 def reader_type_name(kind):
     from .gguf_inspect import GGML_TYPES
     return GGML_TYPES.get(kind, f"TYPE_{kind}")
+
+
+
+def _tensor_payload_probe_report(reader, sample_type):
+    """Read a short, bounded payload prefix from one representative checkpoint tensor."""
+    choices = {
+        "F32 norm": ("transformer_blocks.0.attn1.q_norm.weight", 0),
+        "BF16 timestep projection": ("adaln_single.emb.timestep_embedder.linear_1.weight", 30),
+        "Q3_K attention projection": ("attn1.to_q.weight", 11),
+        "Q5_K attention projection": ("attn1.to_q.weight", 13),
+    }
+    suffix, wanted_type = choices[sample_type]
+    candidates = [
+        item for item in reader.tensors
+        if (item[0] == suffix or item[0].endswith("." + suffix))
+        and item[2] == wanted_type
+    ]
+    if not candidates:
+        raise ValueError(
+            f"No tensor found for {sample_type} (path selector {suffix}, "
+            f"type {reader_type_name(wanted_type)})"
+        )
+    tensor = candidates[0]
+    payload = reader.read_tensor_sample(tensor[0], max_bytes=32)
+    lines = [
+        f"FILE: {os.path.basename(reader.path)}",
+        f"TEST 008 | {sample_type}",
+        "SOURCE: bounded read from the GGUF tensor payload; no full tensor allocation.",
+        f"DATA SECTION OFFSET: {reader.data_offset}",
+        f"TENSOR: {payload['name']}",
+        f"GGUF DIMENSIONS: {list(payload['dims'])}",
+        f"QUANT TYPE: {reader_type_name(payload['ggml_type'])}",
+        f"RELATIVE TENSOR OFFSET: {payload['relative_offset']}",
+        f"ABSOLUTE FILE OFFSET: {payload['absolute_offset']}",
+        f"CALCULATED PAYLOAD SIZE: {payload['payload_size']} bytes",
+        f"SAMPLED BYTES: {len(payload['sample'])}",
+        f"FIRST BYTES (hex): {payload['sample'].hex(' ')}",
+    ]
+    if payload["ggml_type"] == 0 and len(payload["sample"]) >= 16:
+        values = struct.unpack("<4f", payload["sample"][:16])
+        lines.append("FIRST F32 VALUES: " + ", ".join(f"{v:.8g}" for v in values))
+    elif payload["ggml_type"] == 30 and len(payload["sample"]) >= 8:
+        values = []
+        for i in range(0, 8, 2):
+            bits = struct.unpack("<H", payload["sample"][i:i + 2])[0] << 16
+            values.append(struct.unpack("<f", struct.pack("<I", bits))[0])
+        lines.append("FIRST BF16 VALUES: " + ", ".join(f"{v:.8g}" for v in values))
+    lines.extend([
+        "",
+        "VALIDATION SCOPE:",
+        "  Confirms the computed GGUF data-section location, tensor offset, encoded size,",
+        "  and bounded payload read for this tensor type.",
+        "  Q3_K/Q5_K bytes are not dequantized; this test does not validate numerical",
+        "  matrix multiplication or load the full checkpoint.",
+    ])
+    return "\\n".join(lines)
+
+
+class LTX2TensorPayloadProbe(LTX2GGUFInspect):
+    RETURN_NAMES = ("tensor_payload_probe",)
+    FUNCTION = "probe_tensor_payload"
+    CATEGORY = "LTX-2/Diagnostics"
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        base = super().INPUT_TYPES()
+        base["required"]["sample_type"] = ([
+            "F32 norm",
+            "BF16 timestep projection",
+            "Q3_K attention projection",
+            "Q5_K attention projection",
+        ],)
+        return base
+
+    def probe_tensor_payload(self, checkpoint, sample_type):
+        if checkpoint.startswith("<no .gguf"):
+            raise FileNotFoundError(
+                "No .gguf files were found in ComfyUI's diffusion-model folders."
+            )
+        reader = GGUFReader(_resolve_diffusion_gguf(checkpoint))
+        report = _tensor_payload_probe_report(reader, sample_type)
+        print(f"[LTX-2 TEST 008] {sample_type} payload sample read")
+        print(f"[LTX-2 TEST 008] data offset {reader.data_offset} | {len(reader.tensors)} tensors")
+        return {"ui": {"text": [report]}, "result": (report,)}
 
 
 class LTX2GGUFInspect:
@@ -752,6 +837,7 @@ NODE_CLASS_MAPPINGS = {
     "LTX2ReferenceArchitecture": LTX2ReferenceArchitecture,
     "LTX2ReferenceOpsAudit": LTX2ReferenceOpsAudit,
     "LTX2CheckpointParameterAudit": LTX2CheckpointParameterAudit,
+    "LTX2TensorPayloadProbe": LTX2TensorPayloadProbe,
 }
 NODE_DISPLAY_NAME_MAPPINGS = {
     "LTX2GGUFInspect": "LTX-2 GGUF Inspect (Test 001)",
@@ -761,4 +847,5 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     "LTX2ReferenceArchitecture": "LTX-2 Reference Architecture (Test 005)",
     "LTX2ReferenceOpsAudit": "LTX-2 Reference Operations Audit (Test 006)",
     "LTX2CheckpointParameterAudit": "LTX-2 Checkpoint Parameter Audit (Test 007)",
+    "LTX2TensorPayloadProbe": "LTX-2 Tensor Payload Probe (Test 008)",
 }
