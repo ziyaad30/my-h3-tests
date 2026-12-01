@@ -18,7 +18,11 @@ from .payload_diagnostics import (
     LTX2KQuantCUDAMatVec,
     LTX2TritonCUDACapability,
 )
-from .quant_linear import LTX2KQuantLinearIntegrationCheck, LTX2RealQProjectionNormCheck
+from .quant_linear import (
+    LTX2KQuantLinearIntegrationCheck,
+    LTX2RealQProjectionNormCheck,
+    LTX2RealQKRoPECheck,
+)
 from .triton_kquant import (
     LTX2FusedKQuantTritonMatVec,
     LTX2FusedKQuantTritonBatchedLinear,
@@ -50,6 +54,7 @@ NODE_CLASS_MAPPINGS = {
     "LTX2FusedKQuantTritonBenchmark": LTX2FusedKQuantTritonBenchmark,
     "LTX2KQuantLinearIntegrationCheck": LTX2KQuantLinearIntegrationCheck,
     "LTX2RealQProjectionNormCheck": LTX2RealQProjectionNormCheck,
+    "LTX2RealQKRoPECheck": LTX2RealQKRoPECheck,
 }
 
 NODE_DISPLAY_NAME_MAPPINGS = {
@@ -75,4 +80,5 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     "LTX2FusedKQuantTritonBenchmark": "LTX-2 K-Quant Triton Kernel Benchmark (Test 020)",
     "LTX2KQuantLinearIntegrationCheck": "LTX-2 Reusable K-Quant Linear Check (Test 021)",
     "LTX2RealQProjectionNormCheck": "LTX-2 Real Q Projection + RMSNorm Check (Test 022)",
+    "LTX2RealQKRoPECheck": "LTX-2 Real Q/K + RMSNorm + RoPE Check (Test 023)",
 }
