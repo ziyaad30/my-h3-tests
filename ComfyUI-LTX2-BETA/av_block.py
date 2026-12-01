@@ -273,7 +273,8 @@ class GGUFBlockWeights:
 
     def forward(self, video, audio, video_context, audio_context, attention_mask,
                 video_pe, audio_pe, video_cross_pe, audio_cross_pe, modulation=None,
-                stage_trace=None, ffn_reference_capture=None):
+                stage_trace=None, ffn_reference_capture=None,
+                video_ffn_reference_capture=None):
         batch, video_tokens, _ = video.shape
         audio_tokens = audio.shape[1]
         v_table = self.table("scale_shift_table", 6, VIDEO_DIM)
@@ -294,6 +295,9 @@ class GGUFBlockWeights:
             if ffn_reference_capture is not None:
                 ffn_reference_capture["audio_timestep_modulation"] = a_ts.detach().cpu().numpy().copy()
                 ffn_reference_capture["audio_scale_shift_table"] = a_table.detach().cpu().numpy().copy()
+            if video_ffn_reference_capture is not None:
+                video_ffn_reference_capture["video_timestep_modulation"] = v_ts.detach().cpu().numpy().copy()
+                video_ffn_reference_capture["video_scale_shift_table"] = v_table.detach().cpu().numpy().copy()
             v_cross_ss_ts = modulation["video_cross_scale_shift"]
             a_cross_ss_ts = modulation["audio_cross_scale_shift"]
             v_cross_gate_ts, a_cross_gate_ts = modulation["video_cross_gate"], modulation["audio_cross_gate"]
@@ -400,12 +404,22 @@ class GGUFBlockWeights:
         if trace_video_ffn is not None:
             self._trace_rms(trace_video_ffn, "video_ffn_residual_in", video)
             self._trace_rms(trace_video_ffn, "video_ffn_norm_adaln", v_ff_input)
-        v_ff = self.feed_forward("ff", v_ff_input, VIDEO_DIM, self.video_ff_hidden, trace_video_ffn)
+        if video_ffn_reference_capture is not None:
+            video_ffn_reference_capture["residual_in"] = video.detach().cpu().numpy().copy()
+        v_ff = self.feed_forward(
+            "ff", v_ff_input, VIDEO_DIM, self.video_ff_hidden,
+            trace_video_ffn, video_ffn_reference_capture,
+        )
         v_ff_gate = self.ada(v_table, v_ts, 5, 6)[0]
+        if video_ffn_reference_capture is not None:
+            video_ffn_reference_capture["gate"] = v_ff_gate.detach().cpu().numpy().copy()
+            video_ffn_reference_capture["gated_update_cuda"] = (v_ff * v_ff_gate).detach().cpu().numpy().copy()
         if trace_video_ffn is not None:
             self._trace_rms(trace_video_ffn, "video_ffn_gate", v_ff_gate)
             self._trace_rms(trace_video_ffn, "video_ffn_gated_update", v_ff * v_ff_gate)
         video = video + v_ff * v_ff_gate
+        if video_ffn_reference_capture is not None:
+            video_ffn_reference_capture["residual_out_cuda"] = video.detach().cpu().numpy().copy()
         if trace_video_ffn is not None:
             self._trace_rms(trace_video_ffn, "video_ffn_residual_out", video)
 
