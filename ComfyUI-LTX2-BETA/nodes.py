@@ -56,7 +56,7 @@ class LTX2AVTextConnectors:
     CATEGORY="LTX-2 Beta/Text"
     def apply(self,gemma_encoder,projected_features,attention_mask):
         video,audio,mask=encode_av_contexts(gemma_encoder,projected_features,attention_mask)
-        print("[LTX-2 BETA B1.2] AV contexts ready | "+f"video={tuple(video.shape)} | audio={tuple(audio.shape)} | mask={tuple(mask.shape)} | dtype={video.dtype} | finite=True")
+        print("[LTX-2 BETA B1.3] AV contexts ready | "+f"video={tuple(video.shape)} | audio={tuple(audio.shape)} | mask={tuple(mask.shape)} | dtype={video.dtype} | finite=True")
         return (video,audio,mask)
 
 class LTX2BuildConditioning:
