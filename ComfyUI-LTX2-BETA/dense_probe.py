@@ -1,4 +1,4 @@
-"""B4.2 paired F32/BF16 dense GGUF linear and bias validation."""
+"""B4.2 automatic F32/BF16 dense projection validation for one selected GGUF."""
 from __future__ import annotations
 
 import os
@@ -12,47 +12,92 @@ from .quant_linear import DENSE_TYPES, LTX2DenseLinear
 MAX_PROJECTION_BYTES = 64 * 1024 * 1024
 
 
-def _dense_choices(kind):
-    choices = []
+def _gguf_file_choices():
+    """Return GGUF checkpoint paths only; users never select internal tensors."""
+    choices = set()
     for root in folder_paths.get_folder_paths("diffusion_models"):
         if not os.path.isdir(root):
             continue
         for current, dirs, files in os.walk(root):
             dirs[:] = [d for d in dirs if not d.startswith(".")]
             for filename in files:
-                if not filename.lower().endswith(".gguf"):
-                    continue
-                path = os.path.join(current, filename)
-                relative = os.path.relpath(path, root).replace("\\", "/")
-                try:
-                    reader = GGUFReader(path)
-                    for name, dims, tensor_kind, _ in reader.tensors:
-                        if tensor_kind != kind or len(dims) != 2 or not name.endswith(".weight"):
-                            continue
-                        try:
-                            size = reader.tensor_nbytes(dims, tensor_kind)
-                        except ValueError:
-                            continue
-                        if size <= MAX_PROJECTION_BYTES and all(int(d) > 0 for d in dims):
-                            choices.append(relative + "::" + name)
-                except Exception:
-                    continue
-    return sorted(set(choices), key=str.casefold)
+                if filename.lower().endswith(".gguf"):
+                    choices.add(os.path.abspath(os.path.join(current, filename)))
+    return sorted(choices, key=str.casefold)
 
 
-def _resolve_projection(selection):
-    if "::" not in selection:
-        raise ValueError("Projection selection must contain a GGUF path and tensor name")
-    relative, tensor_name = selection.split("::", 1)
+def _resolve_gguf(selection):
+    path = os.path.abspath(selection)
     for root in folder_paths.get_folder_paths("diffusion_models"):
         base = os.path.abspath(root)
-        path = os.path.abspath(os.path.join(base, relative))
         try:
             if os.path.commonpath((base, path)) == base and os.path.isfile(path):
-                return path, tensor_name
+                return path
         except ValueError:
-            pass
-    raise FileNotFoundError(f"GGUF selected for projection was not found: {relative}")
+            continue
+    raise FileNotFoundError(
+        "Selected GGUF was not found inside ComfyUI's diffusion_models folders: "
+        + selection
+    )
+
+
+def _matching_bias(reader, weight_name, out_features):
+    if not weight_name.endswith(".weight"):
+        return None
+    bias_name = weight_name[:-6] + "bias"
+    entry = next((item for item in reader.tensors if item[0] == bias_name), None)
+    if (
+        entry is None
+        or len(entry[1]) != 1
+        or int(entry[1][0]) != int(out_features)
+        or entry[2] not in DENSE_TYPES
+    ):
+        return None
+    return bias_name
+
+
+def _choose_dense_weight(reader, kind):
+    """Choose the largest eligible matrix, preferring one with a testable bias."""
+    candidates = []
+    rejected_large = 0
+    for name, dims, tensor_kind, _ in reader.tensors:
+        if tensor_kind != kind or len(dims) != 2 or not name.endswith(".weight"):
+            continue
+        if any(int(d) <= 0 for d in dims):
+            continue
+        try:
+            size = reader.tensor_nbytes(dims, tensor_kind)
+        except ValueError:
+            continue
+        if size > MAX_PROJECTION_BYTES:
+            rejected_large += 1
+            continue
+        in_features, out_features = map(int, dims)
+        bias_name = _matching_bias(reader, name, out_features)
+        candidates.append((bias_name is not None, size, name, bias_name, dims))
+
+    if not candidates:
+        dtype_name = GGML_TYPES.get(kind, str(kind))
+        return None, {
+            "dtype": dtype_name,
+            "eligible": 0,
+            "oversize": rejected_large,
+        }
+
+    # Bias coverage first, then the largest practical matrix. Stable name tie-break.
+    candidates.sort(key=lambda item: (item[0], item[1], item[2]), reverse=True)
+    has_bias, size, name, bias_name, dims = candidates[0]
+    return {
+        "name": name,
+        "bias_name": bias_name,
+        "dims": tuple(dims),
+        "bytes": size,
+        "has_bias": has_bias,
+    }, {
+        "dtype": GGML_TYPES.get(kind, str(kind)),
+        "eligible": len(candidates),
+        "oversize": rejected_large,
+    }
 
 
 def _cpu_dense_reference(reader, tensor_name, bias_name, cpu_inputs):
@@ -83,9 +128,8 @@ def _cpu_dense_reference(reader, tensor_name, bias_name, cpu_inputs):
     return result, (in_features, out_features), kind, bias_info
 
 
-def _run_projection(selection, expected_kind):
-    path, tensor_name = _resolve_projection(selection)
-    reader = GGUFReader(path)
+def _run_projection(reader, selected, expected_kind):
+    tensor_name = selected["name"]
     entry = next((item for item in reader.tensors if item[0] == tensor_name), None)
     if entry is None:
         raise KeyError(f"Tensor not found: {tensor_name}")
@@ -95,14 +139,8 @@ def _run_projection(selection, expected_kind):
             f"{tensor_name}: selected {GGML_TYPES.get(kind, kind)}, expected "
             f"{GGML_TYPES.get(expected_kind, expected_kind)}"
         )
-    if len(dims) != 2:
-        raise ValueError(f"{tensor_name}: expected a rank-2 linear weight")
     in_features, out_features = map(int, dims)
-    bias_name = tensor_name[:-6] + "bias" if tensor_name.endswith(".weight") else None
-    if bias_name is not None:
-        bias_entry = next((item for item in reader.tensors if item[0] == bias_name), None)
-        if bias_entry is None or len(bias_entry[1]) != 1 or int(bias_entry[1][0]) != out_features or bias_entry[2] not in DENSE_TYPES:
-            bias_name = None
+    bias_name = selected["bias_name"]
 
     index = np.arange(in_features, dtype=np.float32)
     cpu_inputs = np.stack([
@@ -113,7 +151,9 @@ def _run_projection(selection, expected_kind):
     reference, logical_shape, _, bias_info = _cpu_dense_reference(
         reader, tensor_name, bias_name, cpu_inputs
     )
-    layer = LTX2DenseLinear.from_gguf(reader, tensor_name, bias_name, device="cuda")
+    layer = LTX2DenseLinear.from_gguf(
+        reader, tensor_name, bias_name, device="cuda"
+    )
     if (layer.in_features, layer.out_features) != logical_shape:
         raise ValueError("Loaded dense linear dimensions differ from GGUF reference")
     x = torch.from_numpy(cpu_inputs.copy()).to("cuda")
@@ -127,13 +167,17 @@ def _run_projection(selection, expected_kind):
         rtol, atol = 2e-2, 2e-2
     passed = bool(np.allclose(actual, reference, rtol=rtol, atol=atol))
     result = {
-        "file": os.path.basename(path), "tensor": tensor_name,
-        "dtype": GGML_TYPES[kind], "gguf_dims": list(dims),
+        "tensor": tensor_name,
+        "dtype": GGML_TYPES[kind],
+        "gguf_dims": list(dims),
         "logical_dims": [out_features, in_features],
         "weight_bytes": layer.payload_bytes,
         "compute_dtype": str(layer.weight.dtype).replace("torch.", ""),
         "bias": bias_info["name"] if bias_info else "none",
-        "max_abs": max_abs, "rtol": rtol, "atol": atol, "passed": passed,
+        "max_abs": max_abs,
+        "rtol": rtol,
+        "atol": atol,
+        "passed": passed,
     }
     del layer, x
     if torch.cuda.is_available():
@@ -144,12 +188,14 @@ def _run_projection(selection, expected_kind):
 class LTX2DenseProjectionProbe:
     @classmethod
     def INPUT_TYPES(cls):
-        f32 = _dense_choices(0)
-        bf16 = _dense_choices(30)
-        return {"required": {
-            "f32_projection": (f32 or ["<no eligible F32 matrix weights found>"],),
-            "bf16_projection": (bf16 or ["<no eligible BF16 matrix weights found>"],),
-        }}
+        files = _gguf_file_choices()
+        return {
+            "required": {
+                "gguf_checkpoint": (
+                    files or ["<no GGUF files found in diffusion_models>"],
+                ),
+            }
+        }
 
     RETURN_TYPES = ("STRING",)
     RETURN_NAMES = ("report",)
@@ -157,27 +203,51 @@ class LTX2DenseProjectionProbe:
     CATEGORY = "LTX-2 Beta/Diagnostics"
     OUTPUT_NODE = True
 
-    def run(self, f32_projection, bf16_projection):
-        if f32_projection.startswith("<no eligible") or bf16_projection.startswith("<no eligible"):
+    def run(self, gguf_checkpoint):
+        if gguf_checkpoint.startswith("<no GGUF"):
             raise RuntimeError(
-                "B4.2 requires at least one eligible F32 and one eligible BF16 rank-2 "
-                "weight (each <=64 MiB). No fallback tensor was selected."
+                "B4.2 could not find a GGUF checkpoint in ComfyUI's diffusion_models folder."
             )
+
+        path = _resolve_gguf(gguf_checkpoint)
+        reader = GGUFReader(path)
+        f32, f32_scan = _choose_dense_weight(reader, 0)
+        bf16, bf16_scan = _choose_dense_weight(reader, 30)
+
+        if f32 is None or bf16 is None:
+            lines = [
+                "TEST B4.2 | automatic dense tensor discovery",
+                f"CHECKPOINT: {os.path.basename(path)}",
+                f"F32 eligible matrices <=64 MiB: {f32_scan['eligible']} "
+                f"| larger matrices skipped: {f32_scan['oversize']}",
+                f"BF16 eligible matrices <=64 MiB: {bf16_scan['eligible']} "
+                f"| larger matrices skipped: {bf16_scan['oversize']}",
+                "RESULT: CANNOT RUN | this checkpoint does not contain both required "
+                "eligible rank-2 .weight tensors.",
+            ]
+            raise RuntimeError("\n".join(lines))
+
         results = [
-            _run_projection(f32_projection, 0),
-            _run_projection(bf16_projection, 30),
+            _run_projection(reader, f32, 0),
+            _run_projection(reader, bf16, 30),
         ]
         lines = [
-            "TEST B4.2 | real GGUF F32 + BF16 dense CUDA projections",
+            "TEST B4.2 | automatic F32 + BF16 dense CUDA projection test",
+            f"CHECKPOINT: {os.path.basename(path)}",
+            "TENSOR SELECTION: automatic; largest eligible matrix per dtype, "
+            "preferring a matching bias when available",
+            f"DISCOVERY: F32={f32_scan['eligible']} eligible | "
+            f"BF16={bf16_scan['eligible']} eligible | max matrix payload=64 MiB",
             "INPUT: four deterministic float32 token vectors per projection",
-            "REFERENCE: independent CPU payload decode + NumPy matrix multiply",
+            "REFERENCE: independent CPU GGUF payload decode + NumPy matrix multiply",
         ]
         for result in results:
             lines.extend([
-                f"FILE: {result['file']}",
                 f"TENSOR: {result['tensor']}",
-                f"DTYPE: {result['dtype']} | GGUF DIMS: {result['gguf_dims']} | logical [out,in]: {result['logical_dims']}",
-                f"WEIGHT BYTES: {result['weight_bytes']} | COMPUTE DTYPE: {result['compute_dtype']} | BIAS: {result['bias']}",
+                f"DTYPE: {result['dtype']} | GGUF DIMS: {result['gguf_dims']} "
+                f"| logical [out,in]: {result['logical_dims']}",
+                f"WEIGHT BYTES: {result['weight_bytes']} | "
+                f"COMPUTE DTYPE: {result['compute_dtype']} | BIAS: {result['bias']}",
                 f"MAX ABS DIFFERENCE: {result['max_abs']:.9g}",
                 f"TOLERANCE: rtol={result['rtol']}, atol={result['atol']}",
                 f"REFERENCE: {'PASS' if result['passed'] else 'FAIL'}",
@@ -185,10 +255,11 @@ class LTX2DenseProjectionProbe:
         passed = all(item["passed"] for item in results)
         lines.extend([
             f"OVERALL: {'PASS' if passed else 'FAIL'}",
-            "SCOPE: two individual dense linear projections; no transformer block or generation inference.",
+            "SCOPE: two individual dense linear projections; no transformer block "
+            "or generation inference.",
         ])
         report = "\n".join(lines)
         if not passed:
             raise RuntimeError(report)
-        print("[LTX-2 BETA B4.2] F32 + BF16 dense projection checks passed")
+        print("[LTX-2 BETA B4.2.1] Automatic F32 + BF16 dense projection checks passed")
         return {"ui": {"text": [report]}, "result": (report,)}
