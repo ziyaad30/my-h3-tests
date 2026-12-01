@@ -307,7 +307,6 @@ def _fused_kquant_matvec_report(reader, sample_type, reference_chunk_blocks=4096
         blocks_per_row,
         quant_kind,
         block_bytes,
-        rows,
         columns,
         num_warps=8,
     )
@@ -480,6 +479,7 @@ def _fused_kquant_batched_matmul_report(reader, sample_type, batch_size=4, refer
         blocks_per_row,
         quant_kind,
         block_bytes,
+        rows,
         columns,
         num_warps=8,
     )
