@@ -85,6 +85,71 @@ def _compare(label, actual, reference, rtol, atol):
     return label, max_abs, max_rel, passed
 
 
+def _array_stats(value):
+    array = np.asarray(value, dtype=np.float32)
+    return {
+        "shape": tuple(array.shape),
+        "rms": float(np.sqrt(np.mean(np.square(array), dtype=np.float64))),
+        "mean": float(np.mean(array, dtype=np.float64)),
+        "std": float(np.std(array, dtype=np.float64)),
+        "max_abs": float(np.max(np.abs(array))) if array.size else 0.0,
+        "min": float(np.min(array)) if array.size else 0.0,
+        "max": float(np.max(array)) if array.size else 0.0,
+    }
+
+
+def _cpu_weight_stats(reader, tensor_name):
+    entry = next((item for item in reader.tensors if item[0] == tensor_name), None)
+    if entry is None:
+        raise KeyError(f"Missing checkpoint tensor: {tensor_name}")
+    _, dims, kind, _ = entry
+    if len(dims) != 2:
+        raise ValueError(f"{tensor_name}: expected rank-2 matrix")
+    in_features, out_features = map(int, dims)
+    if kind not in _QUANT_DECODERS:
+        weight, _, weight_kind = _dense_array(reader, tensor_name)
+        return _array_stats(weight.numpy()), weight_kind
+    decoder = _QUANT_DECODERS[kind]
+    block_bytes = 110 if kind == 11 else 176
+    blocks_per_row = in_features // 256
+    if in_features % 256:
+        raise ValueError(f"{tensor_name}: input width is not K-block aligned")
+    payload = reader.read_tensor_payload(tensor_name)["data"]
+    packed = np.frombuffer(payload, dtype=np.uint8).reshape(
+        out_features * blocks_per_row, block_bytes
+    )
+    count = 0
+    total = 0.0
+    total_sq = 0.0
+    minimum = float("inf")
+    maximum = float("-inf")
+    max_abs = 0.0
+    rows_per_chunk = max(1, 4096 // blocks_per_row)
+    for row_start in range(0, out_features, rows_per_chunk):
+        row_stop = min(out_features, row_start + rows_per_chunk)
+        block_start = row_start * blocks_per_row
+        block_stop = row_stop * blocks_per_row
+        values = decoder.dequantize_blocks(
+            packed[block_start:block_stop]
+        ).astype(np.float32, copy=False)
+        count += values.size
+        total += float(np.sum(values, dtype=np.float64))
+        total_sq += float(np.sum(np.square(values, dtype=np.float64), dtype=np.float64))
+        minimum = min(minimum, float(values.min()))
+        maximum = max(maximum, float(values.max()))
+        max_abs = max(max_abs, float(np.max(np.abs(values))))
+    mean = total / count
+    variance = max(0.0, total_sq / count - mean * mean)
+    return {
+        "shape": (out_features, in_features),
+        "rms": float(np.sqrt(total_sq / count)),
+        "mean": mean,
+        "std": float(np.sqrt(variance)),
+        "max_abs": max_abs,
+        "min": minimum,
+        "max": maximum,
+    }, GGML_TYPES[kind]
+
 def run_b61(checkpoint, video_latent, audio_latent, video_context, audio_context,
             attention_mask, timestep, frame_rate, causal_temporal_positioning):
     if not torch.cuda.is_available():
@@ -137,6 +202,29 @@ def run_b61(checkpoint, video_latent, audio_latent, video_context, audio_context
         ) from exc
     reference_residual = residual + reference_update
 
+    projection_weight_stats, projection_weight_type = _cpu_weight_stats(
+        reader, f"{prefix}.net.0.proj.weight"
+    )
+    output_weight_stats, output_weight_type = _cpu_weight_stats(
+        reader, f"{prefix}.net.2.weight"
+    )
+    projection_bias, _, projection_bias_type = _dense_array(
+        reader, f"{prefix}.net.0.proj.bias"
+    )
+    output_bias, _, output_bias_type = _dense_array(
+        reader, f"{prefix}.net.2.bias"
+    )
+    distributions = [
+        ("normalized FFN input", capture["input"]),
+        ("projection output", capture["project_cuda"]),
+        ("GELU output", capture["gelu_cuda"]),
+        ("output projection", capture["output_cuda"]),
+        ("FFN gate", gate),
+        ("gated update", capture["gated_update_cuda"]),
+        ("residual input", residual),
+        ("residual output", capture["residual_out_cuda"]),
+    ]
+
     comparisons = [
         _compare("FFN projection", capture["project_cuda"], reference_project, 1e-4, 1e-4),
         _compare("tanh GELU", capture["gelu_cuda"], reference_gelu, 2e-4, 2e-4),
@@ -157,7 +245,19 @@ def run_b61(checkpoint, video_latent, audio_latent, video_context, audio_context
         "ACTIVATION REFERENCE: independent NumPy tanh-approximate GELU",
         "GATE: same captured checkpoint gate used on both paths; isolates FFN math from AdaLN",
         "COMPARISON TOLERANCES: projections rtol=1e-4/atol=1e-4; GELU/update/residual rtol=2e-4/atol=2e-4",
+        f"PROJECTION WEIGHT: type={projection_weight_type} | shape={projection_weight_stats['shape']} | RMS={projection_weight_stats['rms']:.8g} | mean={projection_weight_stats['mean']:.8g} | max_abs={projection_weight_stats['max_abs']:.8g}",
+        f"OUTPUT WEIGHT: type={output_weight_type} | shape={output_weight_stats['shape']} | RMS={output_weight_stats['rms']:.8g} | mean={output_weight_stats['mean']:.8g} | max_abs={output_weight_stats['max_abs']:.8g}",
+        f"PROJECTION BIAS: type={projection_bias_type} | RMS={_array_stats(projection_bias.numpy())['rms']:.8g} | max_abs={_array_stats(projection_bias.numpy())['max_abs']:.8g}",
+        f"OUTPUT BIAS: type={output_bias_type} | RMS={_array_stats(output_bias.numpy())['rms']:.8g} | max_abs={_array_stats(output_bias.numpy())['max_abs']:.8g}",
+        "ACTIVATION / GATE DISTRIBUTIONS (RMS | mean | std | max_abs):",
     ]
+    for label, values in distributions:
+        stats = _array_stats(values)
+        lines.append(
+            f"  {label}: RMS={stats['rms']:.8g} | mean={stats['mean']:.8g} | "
+            f"std={stats['std']:.8g} | max_abs={stats['max_abs']:.8g}"
+        )
+    lines.append("NUMERICAL COMPARISONS:")
     for label, max_abs, max_rel, item_pass in comparisons:
         lines.append(f"{label}: max_abs={max_abs:.9g} | max_rel={max_rel:.9g} | {'PASS' if item_pass else 'FAIL'}")
     lines.extend([
