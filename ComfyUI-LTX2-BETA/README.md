@@ -34,7 +34,7 @@ Copy this ComfyUI-LTX2-BETA directory into ComfyUI/custom_nodes/, then restart C
 
 Tests 052, 053 and 054 passed according to user-run diagnostic logs. The B0 Gemma loader/prompt-feature smoke test passed. The B1.3 connector forward test passed on the user's GTX 1650: video and audio outputs were both finite BF16 `[1,1024,3840]` tensors.
 
-B2.0 standard CONDITIONING construction is implemented with runtime shape, dtype, mask and finite-value checks; it still requires a user-run ComfyUI test. This is not yet a complete LTX-2 generation pipeline.
+B2.0 standard CONDITIONING construction passed the user's ComfyUI test with context `[1,1024,7680]`, float32 CPU storage, a boolean `[1,1024]` mask and finite values. Upstream ComfyUI LTXAV source inspection confirms that its `extra_conds` path consumes `attention_mask` metadata and its `preprocess_text_embeds` accepts an already-processed context with the combined video+audio width. The actual target model forward pass is not yet tested. This is not yet a complete LTX-2 generation pipeline.
 
 See BETA_PLAN.md for the production milestones.
 
