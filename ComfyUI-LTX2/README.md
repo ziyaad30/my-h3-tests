@@ -209,3 +209,10 @@ Adds **LTX-2 Real Video FFN Check (Test 026)**. It validates the selected block'
 Adds **LTX-2 Real Video FFN AdaLN + Gated Residual Check (Test 027)**. It reads the selected block's actual six-group `scale_shift_table` and uses its FFN shift, scale, and gate rows (groups 3, 4, and 5). It applies the official FFN residual-stage order: unweighted full-width RMSNorm, AdaLN scale/shift, the actual quantized FFN input projection and GELU(tanh), the actual quantized output projection, multiplication by the learned gate, and residual addition.
 
 The timestep-conditioned modulation added to the learned table is deterministic synthetic input. This isolates validation of the checkpoint table and FFN residual stage; it does **not** validate the timestep embedding network or its learned AdaLN linear projection. The independent CPU reference uses NumPy for RMSNorm/GELU and gguf-py for Q3_K/Q5_K matrix decoding. Run both Q3_K and Q5_K. CUDA and gguf-py are required; there is no CPU fallback.
+
+### Test 028 — Real Video AdaLN Timestep Network
+
+Adds **LTX-2 Real Video AdaLN Timestep Check (Test 028)**. It reads the actual video `adaln_single` checkpoint tensors and validates the full modulation-generation path: the 256D sinusoidal timestep embedding (cos then sin), `timestep_embedder.linear_1`, SiLU, `linear_2`, the outer AdaLN SiLU, and `adaln_single.linear` producing six groups of 4096 values. It then adds the actual block 10 `scale_shift_table`.
+
+The deterministic test timesteps are scaled by the official LTX-2 default multiplier of 1000. This checks the complete video AdaLN modulation network against a NumPy CPU reference, but does not claim to reproduce a sampler's timestep schedule or validate the complete transformer block. The checkpoint's F32/BF16 tensors are read as FP32 for this diagnostic; CUDA is required and there is no CPU fallback.
+
