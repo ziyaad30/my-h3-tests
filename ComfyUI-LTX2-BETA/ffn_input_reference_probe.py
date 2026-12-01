@@ -102,7 +102,10 @@ def run_b63(checkpoint, video_latent, audio_latent, video_context, audio_context
         reference_table[5].reshape(1, 1, AUDIO_DIM)
         + reference_modulation[:, :, 5, :]
     )
-    reference_update = reference_output * reference_gate
+    # Keep the independently validated gate comparison separate from the FFN
+    # arithmetic comparison, so small CUDA/CPU gate rounding does not contaminate
+    # the output-projection and residual checks.
+    reference_update = reference_output * gate
     reference_residual = residual + reference_update
 
     comparisons = [
