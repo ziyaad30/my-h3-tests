@@ -336,7 +336,7 @@ class LTX2ExplicitGridVideoBlockLongSequenceCheck(LTX2GGUFInspect):
                 positions[:, 0] + 1.0 - float(temporal_scale), 0.0
             )
         positions[:, 0] /= float(fps)
-        if positions.shape[2] < 32:
+        if positions.shape[2] < 256:
             raise ValueError(
                 f"The configured patch grid contains {positions.shape[2]} tokens; "
                 "at least 256 are required for the 32/64/128/256-token sequence test."
