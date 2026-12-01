@@ -109,7 +109,9 @@ def _run_one_connector(module,features:torch.Tensor,attention_mask:torch.Tensor)
     attention_modules=_configure_turing_attention(module)
     module=module.to(device=device,dtype=torch.float16)
     hidden=features.to(device=device,dtype=torch.float16)
-    input_mask=attention_mask.to(device=device,dtype=torch.float32)
+    # The connector expands this mask into the additive SDPA attention bias.
+    # PyTorch requires that bias dtype matches the FP16 query/key/value dtype.
+    input_mask=attention_mask.to(device=device,dtype=torch.float16)
     with torch.inference_mode():
         encoded,connector_mask=module(hidden,attention_mask=input_mask)
     if encoded.ndim!=3 or encoded.shape[0]!=features.shape[0]:
@@ -130,7 +132,7 @@ def _run_one_connector(module,features:torch.Tensor,attention_mask:torch.Tensor)
     del module
     torch.cuda.synchronize()
     torch.cuda.empty_cache()
-    print(f"[LTX-2 BETA B1.1] Connector attention=PyTorch SDPA | execution=FP16 | attention_modules={attention_modules} | output=BF16")
+    print(f"[LTX-2 BETA B1.2] Connector attention=PyTorch SDPA | execution=FP16 | mask=FP16 | attention_modules={attention_modules} | output=BF16")
     return result,result_mask
 
 
@@ -149,7 +151,7 @@ def encode_av_contexts(gemma_handle,features:torch.Tensor,attention_mask:torch.T
         context,mask=_run_one_connector(module,features,attention_mask)
         outputs.append(context)
         masks.append(mask)
-        print(f"[LTX-2 BETA B1.1] {modality} connector | input={tuple(features.shape)} | output={tuple(context.shape)} | dtype={context.dtype} | finite=True")
+        print(f"[LTX-2 BETA B1.2] {modality} connector | input={tuple(features.shape)} | output={tuple(context.shape)} | dtype={context.dtype} | finite=True")
     if outputs[0].shape!=outputs[1].shape:
         raise RuntimeError(f"Video/audio connector output mismatch: {tuple(outputs[0].shape)} vs {tuple(outputs[1].shape)}")
     if masks[0].shape!=masks[1].shape or not torch.equal(masks[0],masks[1]):
