@@ -103,3 +103,8 @@ Compares every decoded value in one complete representative Q3_K or Q5_K attenti
 
 The report includes the number of quantization blocks and values compared, finite-value count, maximum absolute difference, and exact mismatch count. A pass requires exact equality for every decoded float value in the selected tensor.
 
+
+### Test 013 — K-Quant Streaming Matrix-Vector Comparison
+
+Runs a deterministic matrix-vector product using the local Q3_K or Q5_K decoder in row-aligned chunks, then compares the output against a matrix-vector product using the complete matrix independently dequantized by `gguf-py`. The reference path temporarily holds the decoded reference matrix in memory; the local path streams decoded rows. This is a CPU/NumPy validation, not a custom GPU kernel or transformer execution test.
+
