@@ -478,12 +478,13 @@ def _ltx2_video_rope_torch(input_tensor, positions):
 
     # LTX-2's use_middle_indices_grid=True: each [start, end] pair becomes
     # its midpoint before normalization to the temporal / height / width grid.
+    # Upstream position layout is [batch, position_axes, tokens, range_endpoints].
     position_midpoints = positions.mean(dim=-1)
     fractional = torch.stack(
         (
-            position_midpoints[..., 0] / max_pos[0],
-            position_midpoints[..., 1] / max_pos[1],
-            position_midpoints[..., 2] / max_pos[2],
+            position_midpoints[:, 0, :] / max_pos[0],
+            position_midpoints[:, 1, :] / max_pos[1],
+            position_midpoints[:, 2, :] / max_pos[2],
         ),
         dim=-1,
     )
@@ -535,8 +536,16 @@ def _ltx2_video_rope_numpy(input_tensor, positions):
     indices = np.power(np.float32(theta), exponents).astype(np.float32, copy=False)
     indices = indices * np.float32(math.pi / 2.0)
 
+    # Upstream position layout is [batch, position_axes, tokens, range_endpoints].
     position_midpoints = positions.mean(axis=-1)
-    fractional = position_midpoints / max_pos[None, None, :]
+    fractional = np.stack(
+        (
+            position_midpoints[:, 0, :] / max_pos[0],
+            position_midpoints[:, 1, :] / max_pos[1],
+            position_midpoints[:, 2, :] / max_pos[2],
+        ),
+        axis=-1,
+    )
     freqs = (
         indices[None, None, None, :]
         * (fractional[..., None] * np.float32(2.0) - np.float32(1.0))
@@ -691,11 +700,12 @@ def _real_qk_rope_report(reader, sample_type):
             for i in range(token_count)
         ]).astype(np.float32, copy=False)
 
-        positions = np.empty((1, token_count, 3, 2), dtype=np.float32)
+        # Match the upstream [batch, axes, tokens, start/end] layout.
+        positions = np.empty((1, 3, token_count, 2), dtype=np.float32)
         for i in range(token_count):
-            positions[0, i, 0] = (i * 2.0, i * 2.0 + 1.0)
-            positions[0, i, 1] = (16.0 + i * 4.0, 17.0 + i * 4.0)
-            positions[0, i, 2] = (32.0 + i * 8.0, 34.0 + i * 8.0)
+            positions[0, 0, i] = (i * 2.0, i * 2.0 + 1.0)
+            positions[0, 1, i] = (16.0 + i * 4.0, 17.0 + i * 4.0)
+            positions[0, 2, i] = (32.0 + i * 8.0, 34.0 + i * 8.0)
 
         input_gpu = torch.from_numpy(input_cpu.copy()).to(device=device)
         positions_gpu = torch.from_numpy(positions.copy()).to(device=device)
