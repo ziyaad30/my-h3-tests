@@ -22,6 +22,7 @@ from .quant_linear import (
     LTX2KQuantLinearIntegrationCheck,
     LTX2RealQProjectionNormCheck,
     LTX2RealQKRoPECheck,
+    LTX2RealQKRoPEReciprocalReferenceCheck,
 )
 from .attention_diagnostics import (
     LTX2RealVideoSelfAttentionCheck,
@@ -75,6 +76,7 @@ NODE_CLASS_MAPPINGS = {
     "LTX2KQuantLinearIntegrationCheck": LTX2KQuantLinearIntegrationCheck,
     "LTX2RealQProjectionNormCheck": LTX2RealQProjectionNormCheck,
     "LTX2RealQKRoPECheck": LTX2RealQKRoPECheck,
+    "LTX2RealQKRoPEReciprocalReferenceCheck": LTX2RealQKRoPEReciprocalReferenceCheck,
     "LTX2RealVideoSelfAttentionCheck": LTX2RealVideoSelfAttentionCheck,
     "LTX2RealVideoTextCrossAttentionCheck": LTX2RealVideoTextCrossAttentionCheck,
     "LTX2RealVideoFFNCheck": LTX2RealVideoFFNCheck,
@@ -119,6 +121,7 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     "LTX2KQuantLinearIntegrationCheck": "LTX-2 Reusable K-Quant Linear Check (Test 021)",
     "LTX2RealQProjectionNormCheck": "LTX-2 Real Q Projection + RMSNorm Check (Test 022)",
     "LTX2RealQKRoPECheck": "LTX-2 Real Q/K + RMSNorm + RoPE Check (Test 023)",
+    "LTX2RealQKRoPEReciprocalReferenceCheck": "LTX-2 Real Q/K + CUDA-Matched RoPE Reference (Test 042)",
     "LTX2RealVideoSelfAttentionCheck": "LTX-2 Real Video Self-Attention Check (Test 024)",
     "LTX2RealVideoTextCrossAttentionCheck": "LTX-2 Real Video Text Cross-Attention Check (Test 025)",
     "LTX2RealVideoFFNCheck": "LTX-2 Real Video FFN Check (Test 026)",
