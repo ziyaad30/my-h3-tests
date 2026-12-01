@@ -14,8 +14,8 @@ from .gguf_reader import GGUFReader
 
 
 def _numpy_patchify(video, audio, causal):
-    video_array = video.detach().cpu().float().contiguous().detach().cpu().numpy()
-    audio_array = audio.detach().cpu().float().contiguous().detach().cpu().numpy()
+    video_array = video.detach().cpu().float().contiguous().numpy()
+    audio_array = audio.detach().cpu().float().contiguous().numpy()
     batch, channels, frames, height, width = video_array.shape
     audio_batch, audio_channels, audio_frames, audio_frequency = audio_array.shape
     if batch != audio_batch:
@@ -129,10 +129,10 @@ def run_b53(checkpoint, block_index, video_latent, audio_latent):
     with torch.inference_mode():
         video_actual = weights.global_linear(
             "patchify_proj.weight", video_input, 128, VIDEO_DIM
-        ).detach().cpu().detach().cpu().numpy()
+        ).detach().cpu().numpy()
         audio_actual = weights.global_linear(
             "audio_patchify_proj.weight", audio_input, 128, AUDIO_DIM
-        ).detach().cpu().detach().cpu().numpy()
+        ).detach().cpu().numpy()
 
     video_reference = _cpu_dense_projection(
         reader, "patchify_proj.weight", ref_video, 128, VIDEO_DIM
