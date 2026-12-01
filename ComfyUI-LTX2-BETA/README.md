@@ -37,3 +37,8 @@ Tests 052, 053 and 054 passed according to user-run diagnostic logs. The B0 Gemm
 B2.0 standard CONDITIONING construction passed the user's ComfyUI test with context `[1,1024,7680]`, float32 CPU storage, a boolean `[1,1024]` mask and finite values. Upstream ComfyUI LTXAV source inspection confirms that its `extra_conds` path consumes `attention_mask` metadata and its `preprocess_text_embeds` accepts an already-processed context with the combined video+audio width. The actual target model forward pass is not yet tested. This is not yet a complete LTX-2 generation pipeline.
 
 See BETA_PLAN.md for the production milestones.
+
+
+## B4.0 — Real GGUF K-quant projection probe
+
+The beta package now includes the production packed Q3_K/Q5_K linear backend and a focused integration node. It reads one selected real checkpoint projection, keeps its packed bytes as CUDA uint8 (never expands the full matrix on GPU), executes the validated Test 017 Triton batched kernel, and compares against an independent CPU reference decoded with `gguf.quants`. Start with block 10 `attn1.to_q.weight` (Q3_K). The node validates one projection only; it does not claim a complete transformer block or generation.

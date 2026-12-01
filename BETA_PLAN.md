@@ -34,8 +34,8 @@ Implemented and user-tested: concatenate video and audio contexts on the last di
 Checkpoint inventory already completed in the diagnostic branch and supplied by the user: GGUF v3, ltxv architecture, 3,510 tensors, 48 contiguous transformer blocks, all eight AV attention/FFN module families in every block, and Q3_K/Q5_K/F32/BF16 distribution. Test 049 provides the exact per-block tensor paths and shape/quantization details. Do not repeat header or block-manifest tests. Remaining work is to turn the existing inventory into a strict production loader schema and verify package imports.
 
 ### B4 — GGUF loader and linear backend
-Reuse proven reader/kernels only after source inspection. Support actual tensor types, bias handling and CUDA execution; no silent CPU fallback.
-Gate: selected block weights load and projections match accepted CUDA reference tolerances.
+B4.0 now ports the GGUF directory reader and validated Test 017 Q3_K/Q5_K packed Triton linear backend into the clean beta package. A ComfyUI probe loads a selected real checkpoint projection, keeps packed weights on CUDA without expanding the matrix, and compares a four-token projection against independent `gguf.quants` CPU dequantization. The first gate is the user-run real-checkpoint probe; this is still one linear layer, not a transformer block.
+Gate: selected Q3_K and Q5_K projections load and match CPU reference; then validate F32/BF16 tensor loading and bias paths before block assembly.
 
 ### B5 — Complete AV transformer block
 Implement official ComfyUI LTXAV semantics using the exact tensor map: video/audio self-attention, both text cross-attention paths, both AV exchange paths, AdaLN/gates/residuals, both FFNs, masks and RoPE.
