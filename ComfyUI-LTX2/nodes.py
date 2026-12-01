@@ -91,8 +91,6 @@ NODE_CLASS_MAPPINGS = {
     "LTX2RealVideoFFNCompleteCheck": LTX2RealVideoFFNCompleteCheck,
     "LTX2IntegratedVideoBlockPathCheck": LTX2IntegratedVideoBlockPathCheck,
     "LTX2IntegratedVideoBlockSequenceCheck": LTX2IntegratedVideoBlockSequenceCheck,
-    "LTX2ExplicitGridVideoBlockSequenceCheck": LTX2ExplicitGridVideoBlockSequenceCheck,
-    "LTX2ExplicitGridVideoBlockLongSequenceCheck": LTX2ExplicitGridVideoBlockLongSequenceCheck,
     "LTX2VideoSelfAttentionSequenceIsolation": LTX2VideoSelfAttentionSequenceIsolation,
     "LTX2VideoRoPEPrecisionCheck": LTX2VideoRoPEPrecisionCheck,
     "LTX2VideoRoPECoefficientCheck": LTX2VideoRoPECoefficientCheck,
@@ -103,6 +101,7 @@ NODE_CLASS_MAPPINGS = {
     "LTX2VideoROPEReciprocalSemanticsCheck": LTX2VideoROPEReciprocalSemanticsCheck,
     "LTX2VideoPatchifierPositionCheck": LTX2VideoPatchifierPositionCheck,
     "LTX2ExplicitPatchGridQKRoPECheck": LTX2ExplicitPatchGridQKRoPECheck,
+    "LTX2ExplicitGridVideoBlockLongSequenceCheck": LTX2ExplicitGridVideoBlockLongSequenceCheck,
 }
 
 NODE_DISPLAY_NAME_MAPPINGS = {
@@ -140,8 +139,6 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     "LTX2RealVideoFFNCompleteCheck": "LTX-2 Integrated Video FFN Residual Check (Test 031)",
     "LTX2IntegratedVideoBlockPathCheck": "LTX-2 Integrated Video Transformer Block Path Check (Test 032)",
     "LTX2IntegratedVideoBlockSequenceCheck": "LTX-2 Integrated Video Transformer Block Sequence Check (Test 033)",
-    "LTX2ExplicitGridVideoBlockSequenceCheck": "LTX-2 Explicit Grid Integrated Video Block Sequence (Test 045)",
-    "LTX2ExplicitGridVideoBlockLongSequenceCheck": "LTX-2 Explicit Grid Integrated Video Block Long-Sequence Sweep (Test 046)",
     "LTX2VideoSelfAttentionSequenceIsolation": "LTX-2 Video Self-Attention Sequence Isolation (Test 034)",
     "LTX2VideoRoPEPrecisionCheck": "LTX-2 Video RoPE Precision Check (Test 035)",
     "LTX2VideoRoPECoefficientCheck": "LTX-2 Video RoPE Coefficient Check (Test 036)",
@@ -152,4 +149,5 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     "LTX2VideoROPEReciprocalSemanticsCheck": "LTX-2 Video RoPE Reciprocal Semantics Check (Test 041)",
     "LTX2VideoPatchifierPositionCheck": "LTX-2 Actual Latent Patchifier Positions (Test 043)",
     "LTX2ExplicitPatchGridQKRoPECheck": "LTX-2 Explicit Patch Grid + Real Q/K RoPE (Test 044)",
+    "LTX2ExplicitGridVideoBlockLongSequenceCheck": "LTX-2 Explicit Grid Integrated Video Block Long-Sequence Sweep (Test 046)",
 }
