@@ -19,7 +19,7 @@ from .quant_linear import DENSE_TYPES, LTX2DenseLinear, LTX2PackedKQuantLinear
 
 VIDEO_DIM = 4096
 AUDIO_DIM = 2048
-CONTEXT_DIM = 3840
+CAPTION_DIM = 3840
 HEADS = 32
 VIDEO_HEAD_DIM = 128
 AUDIO_HEAD_DIM = 64
@@ -124,9 +124,9 @@ class GGUFBlockWeights:
     def _validate_block(self):
         attention = (
             ("attn1", VIDEO_DIM, VIDEO_DIM, HEADS, VIDEO_HEAD_DIM),
-            ("attn2", VIDEO_DIM, CONTEXT_DIM, HEADS, VIDEO_HEAD_DIM),
+            ("attn2", VIDEO_DIM, VIDEO_DIM, HEADS, VIDEO_HEAD_DIM),
             ("audio_attn1", AUDIO_DIM, AUDIO_DIM, HEADS, AUDIO_HEAD_DIM),
-            ("audio_attn2", AUDIO_DIM, CONTEXT_DIM, HEADS, AUDIO_HEAD_DIM),
+            ("audio_attn2", AUDIO_DIM, AUDIO_DIM, HEADS, AUDIO_HEAD_DIM),
             ("audio_to_video_attn", VIDEO_DIM, AUDIO_DIM, HEADS, AUDIO_HEAD_DIM),
             ("video_to_audio_attn", AUDIO_DIM, VIDEO_DIM, HEADS, AUDIO_HEAD_DIM),
         )
@@ -141,6 +141,19 @@ class GGUFBlockWeights:
 
     def linear(self, suffix, x, in_features, out_features):
         name, bias_name, kind = self._validate_linear(suffix, in_features, out_features)
+        return self._linear_by_name(name, bias_name, kind, x, in_features, out_features)
+
+    def global_linear(self, name, x, in_features, out_features):
+        _, dims, kind, _ = _entry(self.reader, name)
+        if len(dims) != 2 or tuple(map(int, dims)) != (int(in_features), int(out_features)):
+            raise ValueError(f"{name}: expected GGUF [{in_features},{out_features}], got {list(dims)}")
+        if kind not in (0, 30, 11, 13):
+            raise ValueError(f"{name}: unsupported dense/quant type {GGML_TYPES.get(kind, kind)}")
+        bias_name = name[:-6] + "bias"
+        _entry(self.reader, bias_name)
+        return self._linear_by_name(name, bias_name, kind, x, in_features, out_features)
+
+    def _linear_by_name(self, name, bias_name, kind, x, in_features, out_features):
         if x.device.type != "cuda" or x.dtype != torch.float32:
             raise TypeError(f"{name}: input must be CUDA float32")
         if kind in (11, 13):
@@ -257,7 +270,7 @@ class GGUFBlockWeights:
         video = video + v_attn * v_gate
         v_text_input = video * torch.rsqrt(video.square().mean(dim=-1, keepdim=True) + ACTIVATION_NORM_EPS)
         v_text = self.attention(
-            "attn2", v_text_input, video_context, VIDEO_DIM, CONTEXT_DIM,
+            "attn2", v_text_input, video_context, VIDEO_DIM, VIDEO_DIM,
             HEADS, VIDEO_HEAD_DIM, mask=attention_mask,
         )
         video = video + v_text
@@ -275,7 +288,7 @@ class GGUFBlockWeights:
         audio = audio + a_attn * a_gate
         a_text_input = audio * torch.rsqrt(audio.square().mean(dim=-1, keepdim=True) + ACTIVATION_NORM_EPS)
         a_text = self.attention(
-            "audio_attn2", a_text_input, audio_context, AUDIO_DIM, CONTEXT_DIM,
+            "audio_attn2", a_text_input, audio_context, AUDIO_DIM, AUDIO_DIM,
             HEADS, AUDIO_HEAD_DIM, mask=attention_mask,
         )
         audio = audio + a_text
@@ -379,8 +392,8 @@ def run_av_block(checkpoint, block_index, video_context, audio_context,
         raise ValueError("Video/audio contexts must be [B,T,3840]")
     if video_context.shape != audio_context.shape:
         raise ValueError("Video/audio context shapes must match")
-    if video_context.shape[-1] != CONTEXT_DIM:
-        raise ValueError(f"Text context width must be {CONTEXT_DIM}, got {video_context.shape[-1]}")
+    if video_context.shape[-1] != CAPTION_DIM:
+        raise ValueError(f"Connector caption width must be {CAPTION_DIM}, got {video_context.shape[-1]}")
     if attention_mask.shape != video_context.shape[:2] or attention_mask.dtype != torch.bool:
         raise ValueError("Boolean attention mask must match the [B,T] text-context shape")
     if not torch.isfinite(video_context).all() or not torch.isfinite(audio_context).all():
@@ -390,6 +403,15 @@ def run_av_block(checkpoint, block_index, video_context, audio_context,
     batch = video_context.shape[0]
     vctx = video_context.to(device=device, dtype=torch.float32).contiguous()
     actx = audio_context.to(device=device, dtype=torch.float32).contiguous()
+    # LTX-2 19B performs both caption projections in the DiT, after the
+    # 3840-wide connector outputs. The 20B pre-connector projection path is
+    # intentionally not used for this checkpoint.
+    vctx = weights.global_linear("caption_projection.linear_1.weight", vctx, CAPTION_DIM, VIDEO_DIM)
+    vctx = F.gelu(vctx, approximate="tanh")
+    vctx = weights.global_linear("caption_projection.linear_2.weight", vctx, VIDEO_DIM, VIDEO_DIM)
+    actx = weights.global_linear("audio_caption_projection.linear_1.weight", actx, CAPTION_DIM, AUDIO_DIM)
+    actx = F.gelu(actx, approximate="tanh")
+    actx = weights.global_linear("audio_caption_projection.linear_2.weight", actx, AUDIO_DIM, AUDIO_DIM)
     mask = attention_mask.to(device=device).view(batch, 1, 1, -1).contiguous()
 
     generator = torch.Generator(device="cuda")
@@ -425,8 +447,9 @@ def run_av_block(checkpoint, block_index, video_context, audio_context,
         "TEST B5.0 | real GGUF single-block AV transformer forward",
         f"CHECKPOINT: {os.path.basename(path)}",
         f"BLOCK: {block_index} | validated transformer blocks: 48",
-        "BLOCK CONFIG: video=4096 (32x128) | audio=2048 (32x64) | text=3840",
-        f"TEXT INPUT: video={tuple(video_context.shape)} | audio={tuple(audio_context.shape)} | mask={tuple(attention_mask.shape)}",
+        "BLOCK CONFIG: video=4096 (32x128) | audio=2048 (32x64) | connector=3840",
+        f"CONNECTOR INPUT: video={tuple(video_context.shape)} | audio={tuple(audio_context.shape)} | mask={tuple(attention_mask.shape)}",
+        f"CAPTION PROJECTIONS: video={tuple(vctx.shape)} | audio={tuple(actx.shape)} | LTX-2 19B DiT-side",
         f"DIAGNOSTIC HIDDEN INPUTS: video={tuple(video.shape)} | audio={tuple(audio.shape)} | deterministic synthetic FP32",
         "TIMESTEP MODULATION: zero diagnostic tensors; checkpoint AdaLN tables active",
         "ROPE: ComfyUI LTX split-RoPE helpers | explicit deterministic diagnostic positions",
