@@ -28,6 +28,7 @@ from .video_ffn_adaln_diagnostics import _ffn_numpy_gelu_tanh
 from .video_adaln_timestep_diagnostics import (
     _find_tensor, _read_matrix, _numpy_timestep_embedding, _numpy_linear, _numpy_silu,
 )
+from .triton_kquant import _fused_kquant_tiled_linear
 
 
 def _real_video_block_long_sequence_report(reader, sample_type, positions_override):
@@ -241,6 +242,36 @@ def _real_video_block_long_sequence_report(reader, sample_type, positions_overri
         ff_act_g=torch.nn.functional.gelu(ff_pre_g,approximate="tanh")
         ff_out_g=layers["FF.OUT"](ff_act_g,bias=bias_gpu["FF.OUT"])
         final_g=after_ca_g+ff_out_g*ff_gate_g
+
+        # Test 047 cross-check: run the alternate tiled kernel on the exact
+        # same FFN activation and packed FF.OUT weights. This isolates kernel
+        # accumulation order from every upstream transformer operation.
+        ff_out_tiled_g=torch.empty_like(ff_out_g)
+        ff_layer=layers["FF.OUT"]
+        _fused_kquant_tiled_linear(
+            ff_layer.packed_weights,ff_act_g,ff_out_tiled_g,
+            ff_layer.out_features,ff_layer.in_features,ff_layer.blocks_per_row,
+            ff_layer.quant_kind,ff_layer.block_bytes,tile_tokens=4,
+        )
+        ff_out_tiled_g.add_(bias_gpu["FF.OUT"])
+        ff_out_tiled_np=ff_out_tiled_g.detach().cpu().numpy()
+        ff_out_base_np=ff_out_g.detach().cpu().numpy()
+        ff_out_cpu_np=ff_out
+        tiled_delta=np.abs(ff_out_tiled_np-ff_out_cpu_np)
+        base_delta=np.abs(ff_out_base_np-ff_out_cpu_np)
+        if np.any(base_delta > (np.float32(1e-4)+np.float32(1e-4)*np.abs(ff_out_cpu_np))):
+            tiled_ratio=tiled_delta.astype(np.float64)/(np.float32(1e-4)+np.float32(1e-4)*np.abs(ff_out_cpu_np)).astype(np.float64)
+            tiled_idx=np.unravel_index(int(np.argmax(tiled_ratio)),tiled_ratio.shape)
+            lines.append(
+                f"TEST 047 FFN OUT KERNEL CROSSCHECK | TOKENS: {token_count} | "
+                f"TEST017_MAX_ABS: {float(base_delta.max()):.9g} | "
+                f"TEST019_MAX_ABS: {float(tiled_delta.max()):.9g} | "
+                f"TEST019_OVER_TOL: {int(np.count_nonzero(tiled_ratio>1.0))}/{tiled_delta.size} | "
+                f"TEST019_WORST_RATIO_INDEX: {tiled_idx} | "
+                f"TEST019_GPU: {float(ff_out_tiled_np[tiled_idx]):.9g} | "
+                f"CPU: {float(ff_out_cpu_np[tiled_idx]):.9g} | "
+                f"ALLOWED: {float((np.float32(1e-4)+np.float32(1e-4)*np.abs(ff_out_cpu_np))[tiled_idx]):.9g}"
+            )
 
         comparisons=[
             ("SELF-ATTENTION INPUT",sa_input_g,sa_input),
