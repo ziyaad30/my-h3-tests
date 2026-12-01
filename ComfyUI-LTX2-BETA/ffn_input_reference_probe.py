@@ -172,6 +172,7 @@ def run_b63(checkpoint, video_latent, audio_latent, video_context, audio_context
         base_report,
     ])
     report = "\n".join(lines)
+    progress.update_absolute(4)
     print(
         f"[LTX-2 BETA B6.3] block={block_index} | "
         f"checks={sum(int(item[3]) for item in comparisons)}/{len(comparisons)} | "
