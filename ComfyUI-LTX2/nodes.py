@@ -1,5 +1,6 @@
 """ComfyUI node registration for the LTX-2 diagnostics."""
 from .base import LTX2GGUFInspect
+from .av_block_manifest import LTX2AVBlockTensorManifest
 from .structure_diagnostics import (
     LTX2StructureInspect,
     LTX2TensorInventory,
@@ -58,6 +59,7 @@ from .triton_kquant import (
 
 NODE_CLASS_MAPPINGS = {
     "LTX2GGUFInspect": LTX2GGUFInspect,
+    "LTX2AVBlockTensorManifest": LTX2AVBlockTensorManifest,
     "LTX2StructureInspect": LTX2StructureInspect,
     "LTX2TensorInventory": LTX2TensorInventory,
     "LTX2ArchitectureAudit": LTX2ArchitectureAudit,
@@ -106,6 +108,7 @@ NODE_CLASS_MAPPINGS = {
 
 NODE_DISPLAY_NAME_MAPPINGS = {
     "LTX2GGUFInspect": "LTX-2 GGUF Inspect (Test 001)",
+    "LTX2AVBlockTensorManifest": "LTX-2 AV Block Tensor Manifest (Test 049)",
     "LTX2StructureInspect": "LTX-2 Structure Inspect (Test 002)",
     "LTX2TensorInventory": "LTX-2 Tensor Inventory (Test 003)",
     "LTX2ArchitectureAudit": "LTX-2 Architecture Audit (Test 004)",
