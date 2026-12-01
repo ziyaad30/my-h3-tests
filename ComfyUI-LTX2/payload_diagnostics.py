@@ -874,7 +874,7 @@ class LTX2KQuantReferenceCompare(LTX2GGUFInspect):
 
 
 def _triton_cuda_capability_report(reader):
-    """Verify that Triton can compile and execute a small kernel on the active CUDA GPU."""
+    """Verify that Triton is installed and can execute a CUDA kernel."""
     try:
         import torch
     except Exception as exc:
@@ -887,20 +887,17 @@ def _triton_cuda_capability_report(reader):
 
     try:
         import triton
-        import triton.language as tl
+        # The JIT kernel is defined at module scope below. Triton resolves
+        # language symbols from the function's global namespace, not this
+        # helper's local import scope.
+        if _LTX2_TRITON_KERNEL is None:
+            raise RuntimeError("Triton JIT kernel was not defined.")
     except Exception as exc:
         raise RuntimeError(
-            "Test 015 requires Triton in the ComfyUI Python environment: "
+            "Test 015 requires a working Triton installation in the ComfyUI "
+            "Python environment: "
             f"{type(exc).__name__}: {exc}"
         ) from exc
-
-    @triton.jit
-    def _ltx2_triton_smoke_kernel(x_ptr, y_ptr, n_elements: tl.constexpr,
-                                  block_size: tl.constexpr):
-        offsets = tl.program_id(0) * block_size + tl.arange(0, block_size)
-        mask = offsets < n_elements
-        values = tl.load(x_ptr + offsets, mask=mask, other=0.0)
-        tl.store(y_ptr + offsets, values * 2.0 + 1.0, mask=mask)
 
     device = torch.device("cuda")
     properties = torch.cuda.get_device_properties(device)
@@ -911,7 +908,7 @@ def _triton_cuda_capability_report(reader):
     output_tensor = torch.empty_like(input_tensor)
 
     try:
-        _ltx2_triton_smoke_kernel[(triton.cdiv(count, 256),)](
+        _LTX2_TRITON_KERNEL[(triton.cdiv(count, 256),)](
             input_tensor, output_tensor, count, 256
         )
         torch.cuda.synchronize(device)
@@ -929,7 +926,7 @@ def _triton_cuda_capability_report(reader):
             f"Triton smoke kernel produced {mismatch_count}/{count} incorrect values"
         )
 
-    return "\n".join([
+    return "\\n".join([
         f"FILE: {os.path.basename(reader.path)}",
         "TEST 015 | Triton CUDA kernel capability",
         f"CUDA DEVICE: {gpu_name}",
@@ -948,6 +945,27 @@ def _triton_cuda_capability_report(reader):
         "  This is a runtime capability check only; it does not yet test packed",
         "  Q3_K/Q5_K decoding, fused matrix-vector multiplication, or inference.",
     ])
+
+
+# Triton JIT kernels must be declared in module scope so their JIT compiler
+# can resolve imported symbols from the function's global namespace. Triton
+# remains optional: ComfyUI can import the node module without Triton installed.
+try:
+    import triton as _ltx2_triton
+    import triton.language as _ltx2_tl
+
+    @_ltx2_triton.jit
+    def _ltx2_triton_smoke_kernel(x_ptr, y_ptr, n_elements: _ltx2_tl.constexpr,
+                                  block_size: _ltx2_tl.constexpr):
+        offsets = _ltx2_tl.program_id(0) * block_size + _ltx2_tl.arange(0, block_size)
+        mask = offsets < n_elements
+        values = _ltx2_tl.load(x_ptr + offsets, mask=mask, other=0.0)
+        _ltx2_tl.store(y_ptr + offsets, values * 2.0 + 1.0, mask=mask)
+
+    _LTX2_TRITON_KERNEL = _ltx2_triton_smoke_kernel
+except Exception:
+    _LTX2_TRITON_KERNEL = None
+
 
 
 class LTX2TritonCUDACapability(LTX2GGUFInspect):
