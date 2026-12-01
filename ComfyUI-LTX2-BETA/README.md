@@ -62,3 +62,10 @@ B5.0 validates the full single-block LTXAV operation order with real checkpoint 
 This is deliberately a first integration gate: the hidden video/audio token inputs are deterministic synthetic tensors and timestep modulation is zero, while the text contexts and every loaded model weight are real. It does not claim real latent processing, full 48-block inference, or generation. A passing B5.0 run establishes that one complete real-weight AV block executes with the actual connector contexts; B5.1 will replace the diagnostic hidden states and modulation with latent-derived inputs.
 
 See BETA_PLAN.md for the production milestones.
+
+
+## B5.0 — User-run integration result
+
+**PASS** on the user's GTX 1650 with `ltx-2-19b-distilled-Q3_K_S.gguf`, block 10, 72/72 block tensors, and 48-block checkpoint inventory. All 32 real-weight projections executed (4 BF16, 28 Q3_K). The run used actual B1 connector contexts, the LTX-2 19B DiT-side caption projections, ComfyUI split-RoPE helpers and the complete single-block AV path. Finite outputs: video `[1,8,4096]` RMS 2.569479; audio `[1,8,2048]` RMS 2.184517. Total 2999.668 ms; CUDA peak allocation 101.3 MiB. Hidden states were deterministic synthetic FP32 and timestep modulation was zero, so this confirms one real-weight block forward only—not full-model inference or generation.
+
+**Next milestone: B5.1.** Replace the synthetic hidden states with latent-derived patchified video/audio inputs and replace zero timestep tensors with the checkpoint-driven AdaLN/timestep path. Keep the B5.0 diagnostic node available as a regression test.
