@@ -1,0 +1,477 @@
+"""B5.0: streamed single-block LTX-2 AV transformer execution.
+
+The checkpoint weights are real GGUF tensors. Hidden states and timestep
+modulations are deterministic diagnostic inputs; this is not generation.
+"""
+from __future__ import annotations
+
+import math
+import os
+
+import numpy as np
+import torch
+import torch.nn.functional as F
+
+from .dense_probe import _gguf_file_choices, _resolve_gguf
+from .gguf_reader import GGUFReader, GGML_TYPES
+from .quant_linear import DENSE_TYPES, LTX2DenseLinear, LTX2PackedKQuantLinear
+
+
+VIDEO_DIM = 4096
+AUDIO_DIM = 2048
+CONTEXT_DIM = 3840
+HEADS = 32
+VIDEO_HEAD_DIM = 128
+AUDIO_HEAD_DIM = 64
+NORM_EPS = 1e-5
+ACTIVATION_NORM_EPS = 1e-6
+
+
+def _entry(reader, name):
+    matches = [item for item in reader.tensors if item[0] == name]
+    if len(matches) != 1:
+        raise KeyError(f"Expected one GGUF tensor {name!r}; found {len(matches)}")
+    return matches[0]
+
+
+def _dense_array(reader, name):
+    tensor_name, dims, kind, _ = _entry(reader, name)
+    if kind not in DENSE_TYPES:
+        raise ValueError(
+            f"{tensor_name}: expected F32/BF16 dense parameter, got "
+            f"{GGML_TYPES.get(kind, kind)}"
+        )
+    payload = reader.read_tensor_payload(tensor_name)
+    raw = np.frombuffer(payload["data"], dtype=DENSE_TYPES[kind][1]).copy()
+    if kind == 30:
+        values = torch.from_numpy(raw).view(torch.bfloat16).float()
+    else:
+        values = torch.from_numpy(raw).float()
+    return values, tuple(int(d) for d in dims), GGML_TYPES[kind]
+
+
+class GGUFBlockWeights:
+    """One-block GGUF projection runner; matrix payloads are staged one at a time."""
+
+    def __init__(self, reader, block_index):
+        self.reader = reader
+        self.block_index = int(block_index)
+        self.prefix = f"transformer_blocks.{self.block_index}."
+        self.entries = {item[0]: item for item in reader.tensors}
+        self.quant_counts = {}
+        self.linear_count = 0
+        self._validate_block()
+
+    def _name(self, suffix):
+        return self.prefix + suffix
+
+    def _validate_linear(self, suffix, in_features, out_features):
+        name = self._name(suffix)
+        item = _entry(self.reader, name)
+        _, dims, kind, _ = item
+        if len(dims) != 2 or tuple(map(int, dims)) != (int(in_features), int(out_features)):
+            raise ValueError(
+                f"{name}: GGUF dimensions {list(dims)}; expected "
+                f"[{in_features}, {out_features}] (input, output)"
+            )
+        if kind not in (0, 30, 11, 13):
+            raise ValueError(f"{name}: unsupported B5 weight type {GGML_TYPES.get(kind, kind)}")
+        bias_name = self._name(suffix[:-6] + "bias")
+        _entry(self.reader, bias_name)
+        return name, bias_name, kind
+
+    def _validate_attention(self, module, query_dim, context_dim, heads, head_dim):
+        inner = heads * head_dim
+        self._validate_linear(f"{module}.to_q.weight", query_dim, inner)
+        self._validate_linear(f"{module}.to_k.weight", context_dim, inner)
+        self._validate_linear(f"{module}.to_v.weight", context_dim, inner)
+        self._validate_linear(f"{module}.to_out.0.weight", inner, query_dim)
+        for norm in ("q_norm.weight", "k_norm.weight"):
+            name = self._name(f"{module}.{norm}")
+            _, dims, kind, _ = _entry(self.reader, name)
+            if tuple(map(int, dims)) != (inner,) or kind not in DENSE_TYPES:
+                raise ValueError(f"{name}: expected dense norm vector [{inner}], found {list(dims)} {GGML_TYPES.get(kind, kind)}")
+
+    def _validate_ff(self, module, dim):
+        first = self._name(f"{module}.net.0.proj.weight")
+        second = self._name(f"{module}.net.2.weight")
+        _, d1, k1, _ = _entry(self.reader, first)
+        _, d2, k2, _ = _entry(self.reader, second)
+        if len(d1) != 2 or int(d1[0]) != dim:
+            raise ValueError(f"{first}: expected GGUF [input={dim}, hidden], got {list(d1)}")
+        hidden = int(d1[1])
+        if len(d2) != 2 or tuple(map(int, d2)) != (hidden, dim):
+            raise ValueError(f"{second}: expected GGUF [{hidden}, {dim}], got {list(d2)}")
+        for name, kind in ((first, k1), (second, k2)):
+            if kind not in (0, 30, 11, 13):
+                raise ValueError(f"{name}: unsupported B5 weight type {GGML_TYPES.get(kind, kind)}")
+        for suffix, size in (("net.0.proj.bias", hidden), ("net.2.bias", dim)):
+            name = self._name(f"{module}.{suffix}")
+            _, dims, kind, _ = _entry(self.reader, name)
+            if tuple(map(int, dims)) != (size,) or kind not in DENSE_TYPES:
+                raise ValueError(f"{name}: expected dense bias [{size}], got {list(dims)} {GGML_TYPES.get(kind, kind)}")
+        return hidden
+
+    def _validate_table(self, name, rows, width):
+        tensor_name = self._name(name)
+        _, dims, kind, _ = _entry(self.reader, tensor_name)
+        if tuple(map(int, dims)) != (width, rows) or kind not in DENSE_TYPES:
+            raise ValueError(
+                f"{tensor_name}: expected GGUF [{width}, {rows}] F32/BF16, "
+                f"got {list(dims)} {GGML_TYPES.get(kind, kind)}"
+            )
+
+    def _validate_block(self):
+        attention = (
+            ("attn1", VIDEO_DIM, VIDEO_DIM, HEADS, VIDEO_HEAD_DIM),
+            ("attn2", VIDEO_DIM, CONTEXT_DIM, HEADS, VIDEO_HEAD_DIM),
+            ("audio_attn1", AUDIO_DIM, AUDIO_DIM, HEADS, AUDIO_HEAD_DIM),
+            ("audio_attn2", AUDIO_DIM, CONTEXT_DIM, HEADS, AUDIO_HEAD_DIM),
+            ("audio_to_video_attn", VIDEO_DIM, AUDIO_DIM, HEADS, AUDIO_HEAD_DIM),
+            ("video_to_audio_attn", AUDIO_DIM, VIDEO_DIM, HEADS, AUDIO_HEAD_DIM),
+        )
+        for spec in attention:
+            self._validate_attention(*spec)
+        self.video_ff_hidden = self._validate_ff("ff", VIDEO_DIM)
+        self.audio_ff_hidden = self._validate_ff("audio_ff", AUDIO_DIM)
+        self._validate_table("scale_shift_table", 6, VIDEO_DIM)
+        self._validate_table("audio_scale_shift_table", 6, AUDIO_DIM)
+        self._validate_table("scale_shift_table_a2v_ca_video", 5, VIDEO_DIM)
+        self._validate_table("scale_shift_table_a2v_ca_audio", 5, AUDIO_DIM)
+
+    def linear(self, suffix, x, in_features, out_features):
+        name, bias_name, kind = self._validate_linear(suffix, in_features, out_features)
+        if x.device.type != "cuda" or x.dtype != torch.float32:
+            raise TypeError(f"{name}: input must be CUDA float32")
+        if kind in (11, 13):
+            layer = LTX2PackedKQuantLinear.from_gguf(self.reader, name, device="cuda")
+            bias_values, bias_dims, _ = _dense_array(self.reader, bias_name)
+            if tuple(bias_dims) != (out_features,):
+                raise ValueError(f"{bias_name}: expected [{out_features}], got {list(bias_dims)}")
+            result = layer(x.contiguous(), bias_values.to(device="cuda", dtype=torch.float32))
+            quant_name = GGML_TYPES[kind]
+        else:
+            layer = LTX2DenseLinear.from_gguf(
+                self.reader, name, bias_name=bias_name, device="cuda"
+            )
+            result = layer(x.contiguous()).float()
+            quant_name = GGML_TYPES[kind]
+        self.quant_counts[quant_name] = self.quant_counts.get(quant_name, 0) + 1
+        self.linear_count += 1
+        del layer
+        return result
+
+    def vector(self, suffix, width):
+        name = self._name(suffix)
+        values, dims, _ = _dense_array(self.reader, name)
+        if dims != (width,):
+            raise ValueError(f"{name}: expected vector [{width}], got {list(dims)}")
+        return values.to(device="cuda", dtype=torch.float32)
+
+    def table(self, suffix, rows, width):
+        name = self._name(suffix)
+        values, dims, _ = _dense_array(self.reader, name)
+        if dims != (width, rows):
+            raise ValueError(f"{name}: expected GGUF table [{width},{rows}], got {list(dims)}")
+        return values.reshape(rows, width).to(device="cuda", dtype=torch.float32)
+
+    def rms_norm(self, x, suffix, eps):
+        weight = self.vector(suffix, x.shape[-1])
+        result = x * torch.rsqrt(x.square().mean(dim=-1, keepdim=True) + eps)
+        result = result * weight
+        del weight
+        return result
+
+    def attention(
+        self, module, x, context, query_dim, context_dim, heads, head_dim,
+        q_pe=None, k_pe=None, mask=None,
+    ):
+        inner = heads * head_dim
+        q = self.linear(f"{module}.to_q.weight", x, query_dim, inner)
+        k = self.linear(f"{module}.to_k.weight", context, context_dim, inner)
+        v = self.linear(f"{module}.to_v.weight", context, context_dim, inner)
+        q = self.rms_norm(q, f"{module}.q_norm.weight", NORM_EPS)
+        k = self.rms_norm(k, f"{module}.k_norm.weight", NORM_EPS)
+
+        if q_pe is not None:
+            from comfy.ldm.lightricks.model import apply_rotary_emb
+            q = apply_rotary_emb(q, q_pe)
+        if k_pe is not None:
+            from comfy.ldm.lightricks.model import apply_rotary_emb
+            k = apply_rotary_emb(k, k_pe)
+        elif q_pe is not None:
+            from comfy.ldm.lightricks.model import apply_rotary_emb
+            k = apply_rotary_emb(k, q_pe)
+
+        batch, q_tokens, _ = q.shape
+        k_tokens = k.shape[1]
+        q = q.reshape(batch, q_tokens, heads, head_dim).transpose(1, 2).contiguous()
+        k = k.reshape(batch, k_tokens, heads, head_dim).transpose(1, 2).contiguous()
+        v = v.reshape(batch, k_tokens, heads, head_dim).transpose(1, 2).contiguous()
+        attended = F.scaled_dot_product_attention(
+            q, k, v, attn_mask=mask, dropout_p=0.0, is_causal=False
+        )
+        attended = attended.transpose(1, 2).contiguous().reshape(batch, q_tokens, inner)
+        result = self.linear(f"{module}.to_out.0.weight", attended, inner, query_dim)
+        del q, k, v, attended
+        return result
+
+    def ada(self, table, timestep, start, stop):
+        return (table[start:stop].view(1, 1, stop - start, -1) + timestep[:, :, start:stop, :]).unbind(dim=2)
+
+    def feed_forward(self, module, x, dim, hidden):
+        projected = self.linear(f"{module}.net.0.proj.weight", x, dim, hidden)
+        activated = F.gelu(projected, approximate="tanh")
+        result = self.linear(f"{module}.net.2.weight", activated, hidden, dim)
+        del projected, activated
+        return result
+
+    def forward(self, video, audio, video_context, audio_context, attention_mask,
+                video_pe, audio_pe, video_cross_pe, audio_cross_pe):
+        batch, video_tokens, _ = video.shape
+        audio_tokens = audio.shape[1]
+        v_table = self.table("scale_shift_table", 6, VIDEO_DIM)
+        a_table = self.table("audio_scale_shift_table", 6, AUDIO_DIM)
+        a2v_audio_table = self.table("scale_shift_table_a2v_ca_audio", 5, AUDIO_DIM)
+        a2v_video_table = self.table("scale_shift_table_a2v_ca_video", 5, VIDEO_DIM)
+
+        # The block consumes timestep modulation produced by top-level AdaLN.
+        # This B5 integration probe supplies zero modulation, leaving the real
+        # checkpoint scale/shift/gate tables active.
+        v_ts = torch.zeros((batch, video_tokens, 6, VIDEO_DIM), device="cuda", dtype=torch.float32)
+        a_ts = torch.zeros((batch, audio_tokens, 6, AUDIO_DIM), device="cuda", dtype=torch.float32)
+        v_cross_ss_ts = torch.zeros((batch, video_tokens, 4, VIDEO_DIM), device="cuda", dtype=torch.float32)
+        a_cross_ss_ts = torch.zeros((batch, audio_tokens, 4, AUDIO_DIM), device="cuda", dtype=torch.float32)
+        v_cross_gate_ts = torch.zeros((batch, video_tokens, 1, VIDEO_DIM), device="cuda", dtype=torch.float32)
+        a_cross_gate_ts = torch.zeros((batch, audio_tokens, 1, AUDIO_DIM), device="cuda", dtype=torch.float32)
+
+        # Video self-attention and text cross-attention.
+        v_shift, v_scale = self.ada(v_table, v_ts, 0, 2)
+        v_gate = self.ada(v_table, v_ts, 2, 3)[0]
+        v_input = self.rms_norm(video, "unused", ACTIVATION_NORM_EPS) if False else video
+        v_input = v_input * (1 + v_scale) + v_shift
+        v_attn = self.attention(
+            "attn1", v_input, v_input, VIDEO_DIM, VIDEO_DIM, HEADS, VIDEO_HEAD_DIM,
+            q_pe=video_pe, k_pe=video_pe,
+        )
+        video = video + v_attn * v_gate
+        v_text_input = video * torch.rsqrt(video.square().mean(dim=-1, keepdim=True) + ACTIVATION_NORM_EPS)
+        v_text = self.attention(
+            "attn2", v_text_input, video_context, VIDEO_DIM, CONTEXT_DIM,
+            HEADS, VIDEO_HEAD_DIM, mask=attention_mask,
+        )
+        video = video + v_text
+        del v_shift, v_scale, v_gate, v_input, v_attn, v_text_input, v_text
+
+        # Audio self-attention and text cross-attention.
+        a_shift, a_scale = self.ada(a_table, a_ts, 0, 2)
+        a_gate = self.ada(a_table, a_ts, 2, 3)[0]
+        a_input = audio * (1 + a_scale) + a_shift
+        a_attn = self.attention(
+            "audio_attn1", a_input, a_input, AUDIO_DIM, AUDIO_DIM,
+            HEADS, AUDIO_HEAD_DIM, q_pe=audio_pe, k_pe=audio_pe,
+        )
+        audio = audio + a_attn * a_gate
+        a_text_input = audio * torch.rsqrt(audio.square().mean(dim=-1, keepdim=True) + ACTIVATION_NORM_EPS)
+        a_text = self.attention(
+            "audio_attn2", a_text_input, audio_context, AUDIO_DIM, CONTEXT_DIM,
+            HEADS, AUDIO_HEAD_DIM, mask=attention_mask,
+        )
+        audio = audio + a_text
+        del a_shift, a_scale, a_gate, a_input, a_attn, a_text_input, a_text
+
+        # Bidirectional AV exchange uses snapshots taken before either direction.
+        video_pre_av = video
+        audio_pre_av = audio
+        v_norm3 = video * torch.rsqrt(video.square().mean(dim=-1, keepdim=True) + ACTIVATION_NORM_EPS)
+        a_norm3 = audio * torch.rsqrt(audio.square().mean(dim=-1, keepdim=True) + ACTIVATION_NORM_EPS)
+
+        a2v_a = self.ada(a2v_audio_table, a_cross_ss_ts, 0, 4)
+        a2v_v = self.ada(a2v_video_table, v_cross_ss_ts, 0, 4)
+        a2v_v_scaled = v_norm3 * (1 + a2v_v[0]) + a2v_v[1]
+        a2v_a_scaled = a_norm3 * (1 + a2v_a[0]) + a2v_a[1]
+        a2v = self.attention(
+            "audio_to_video_attn", a2v_v_scaled, a2v_a_scaled,
+            VIDEO_DIM, AUDIO_DIM, HEADS, AUDIO_HEAD_DIM,
+            q_pe=video_cross_pe, k_pe=audio_cross_pe,
+        )
+        a2v_gate = self.ada(a2v_video_table, v_cross_gate_ts, 4, 5)[0]
+        video = video + a2v * a2v_gate
+
+        v2a_a_scaled = a_norm3 * (1 + a2v_a[2]) + a2v_a[3]
+        v2a_v_scaled = v_norm3 * (1 + a2v_v[2]) + a2v_v[3]
+        v2a = self.attention(
+            "video_to_audio_attn", v2a_a_scaled, v2a_v_scaled,
+            AUDIO_DIM, VIDEO_DIM, HEADS, AUDIO_HEAD_DIM,
+            q_pe=audio_cross_pe, k_pe=video_cross_pe,
+        )
+        v2a_gate = self.ada(a2v_audio_table, a_cross_gate_ts, 4, 5)[0]
+        audio = audio + v2a * v2a_gate
+        del video_pre_av, audio_pre_av, v_norm3, a_norm3, a2v_a_scaled, a2v_v_scaled
+        del v2a_a_scaled, v2a_v_scaled, a2v, a2v_gate, v2a, v2a_gate
+
+        # Video/audio gated feed-forward networks.
+        v_shift, v_scale = self.ada(v_table, v_ts, 3, 5)
+        v_ff_input = video * torch.rsqrt(video.square().mean(dim=-1, keepdim=True) + ACTIVATION_NORM_EPS)
+        v_ff_input = v_ff_input * (1 + v_scale) + v_shift
+        v_ff = self.feed_forward("ff", v_ff_input, VIDEO_DIM, self.video_ff_hidden)
+        v_ff_gate = self.ada(v_table, v_ts, 5, 6)[0]
+        video = video + v_ff * v_ff_gate
+
+        a_shift, a_scale = self.ada(a_table, a_ts, 3, 5)
+        a_ff_input = audio * torch.rsqrt(audio.square().mean(dim=-1, keepdim=True) + ACTIVATION_NORM_EPS)
+        a_ff_input = a_ff_input * (1 + a_scale) + a_shift
+        a_ff = self.feed_forward("audio_ff", a_ff_input, AUDIO_DIM, self.audio_ff_hidden)
+        a_ff_gate = self.ada(a_table, a_ts, 5, 6)[0]
+        audio = audio + a_ff * a_ff_gate
+
+        del v_table, a_table, a2v_audio_table, a2v_video_table
+        del v_ts, a_ts, v_cross_ss_ts, a_cross_ss_ts, v_cross_gate_ts, a_cross_gate_ts
+        del v_shift, v_scale, v_ff_input, v_ff, v_ff_gate
+        del a_shift, a_scale, a_ff_input, a_ff, a_ff_gate
+        return video, audio
+
+
+def _make_positions(video_tokens, audio_tokens, device):
+    # A compact deterministic diagnostic grid centered inside the configured
+    # LTX positional ranges. It is not derived from a VAE latent patchifier.
+    rows = int(math.ceil(math.sqrt(video_tokens)))
+    cols = int(math.ceil(video_tokens / rows))
+    idx = torch.arange(video_tokens, dtype=torch.float32)
+    frame = torch.full_like(idx, 240.0)  # 10 seconds * 24 FPS; normalized to 10.
+    y = 1024.0 + (torch.floor(idx / cols) - (rows - 1) / 2.0) * 32.0
+    x = 1024.0 + (torch.remainder(idx, cols) - (cols - 1) / 2.0) * 32.0
+    video_coords = torch.stack((frame, y, x), dim=0).unsqueeze(0)
+    audio_idx = torch.arange(audio_tokens, dtype=torch.float32)
+    audio_coords = (10.0 + (audio_idx - (audio_tokens - 1) / 2.0) * 0.25).view(1, 1, -1)
+    return video_coords.to(device), audio_coords.to(device)
+
+
+def _rope(coords, dim, heads, max_pos):
+    from comfy.ldm.lightricks.model import (
+        generate_freq_grid_np, generate_freqs, split_freqs_cis,
+    )
+    coords = coords.to(device="cpu", dtype=torch.float32)
+    indices = generate_freq_grid_np(10000.0, coords.shape[1], dim)
+    freqs = generate_freqs(indices, coords, max_pos, False)
+    pad_size = dim // 2 - freqs.shape[-1]
+    if pad_size < 0:
+        raise ValueError(f"RoPE frequency width {freqs.shape[-1]} exceeds target {dim // 2}")
+    cos, sin = split_freqs_cis(freqs, pad_size, heads)
+    return cos.to(device="cuda"), sin.to(device="cuda"), True
+
+
+def run_av_block(checkpoint, block_index, video_context, audio_context,
+                 attention_mask, video_tokens=8, audio_tokens=8):
+    if not torch.cuda.is_available():
+        raise RuntimeError("B5 AV block execution requires CUDA; CPU fallback is disabled")
+    if not 0 <= int(block_index) < 48:
+        raise ValueError("Block index must be in the checkpoint range 0..47")
+    if not 1 <= int(video_tokens) <= 32 or not 1 <= int(audio_tokens) <= 32:
+        raise ValueError("B5 probe token counts must be between 1 and 32")
+
+    path = _resolve_gguf(checkpoint)
+    reader = GGUFReader(path)
+    weights = GGUFBlockWeights(reader, block_index)
+
+    if video_context.ndim != 3 or audio_context.ndim != 3:
+        raise ValueError("Video/audio contexts must be [B,T,3840]")
+    if video_context.shape != audio_context.shape:
+        raise ValueError("Video/audio context shapes must match")
+    if video_context.shape[-1] != CONTEXT_DIM:
+        raise ValueError(f"Text context width must be {CONTEXT_DIM}, got {video_context.shape[-1]}")
+    if attention_mask.shape != video_context.shape[:2] or attention_mask.dtype != torch.bool:
+        raise ValueError("Boolean attention mask must match the [B,T] text-context shape")
+    if not torch.isfinite(video_context).all() or not torch.isfinite(audio_context).all():
+        raise ValueError("Text contexts contain NaN or Inf")
+
+    device = torch.device("cuda")
+    batch = video_context.shape[0]
+    vctx = video_context.to(device=device, dtype=torch.float32).contiguous()
+    actx = audio_context.to(device=device, dtype=torch.float32).contiguous()
+    mask = attention_mask.to(device=device).view(batch, 1, 1, -1).contiguous()
+
+    generator = torch.Generator(device="cuda")
+    generator.manual_seed(20261201 + int(block_index))
+    video = torch.randn((batch, video_tokens, VIDEO_DIM), generator=generator, device=device, dtype=torch.float32) * 0.1
+    audio = torch.randn((batch, audio_tokens, AUDIO_DIM), generator=generator, device=device, dtype=torch.float32) * 0.1
+
+    v_coords, a_coords = _make_positions(video_tokens, audio_tokens, device)
+    v_rope_coords = v_coords.clone()
+    v_rope_coords[:, 0] /= 24.0
+    v_pe = _rope(v_rope_coords, VIDEO_DIM, HEADS, [20, 2048, 2048])
+    a_pe = _rope(a_coords, AUDIO_DIM, HEADS, [20])
+    v_cross_pe = _rope(v_rope_coords[:, 0:1, :], AUDIO_DIM, HEADS, [20])
+    a_cross_pe = _rope(a_coords, AUDIO_DIM, HEADS, [20])
+
+    torch.cuda.reset_peak_memory_stats()
+    start_event = torch.cuda.Event(enable_timing=True)
+    end_event = torch.cuda.Event(enable_timing=True)
+    start_event.record()
+    with torch.inference_mode():
+        video_out, audio_out = weights.forward(
+            video, audio, vctx, actx, mask, v_pe, a_pe, v_cross_pe, a_cross_pe
+        )
+    end_event.record()
+    torch.cuda.synchronize()
+
+    if not torch.isfinite(video_out).all() or not torch.isfinite(audio_out).all():
+        raise RuntimeError("B5 AV block output contains NaN or Inf")
+    elapsed_ms = float(start_event.elapsed_time(end_event))
+    peak_mb = torch.cuda.max_memory_allocated() / (1024 ** 2)
+    quant_summary = ", ".join(f"{k}={v}" for k, v in sorted(weights.quant_counts.items()))
+    report = "\n".join([
+        "TEST B5.0 | real GGUF single-block AV transformer forward",
+        f"CHECKPOINT: {os.path.basename(path)}",
+        f"BLOCK: {block_index} | validated transformer blocks: 48",
+        "BLOCK CONFIG: video=4096 (32x128) | audio=2048 (32x64) | text=3840",
+        f"TEXT INPUT: video={tuple(video_context.shape)} | audio={tuple(audio_context.shape)} | mask={tuple(attention_mask.shape)}",
+        f"DIAGNOSTIC HIDDEN INPUTS: video={tuple(video.shape)} | audio={tuple(audio.shape)} | deterministic synthetic FP32",
+        "TIMESTEP MODULATION: zero diagnostic tensors; checkpoint AdaLN tables active",
+        "ROPE: ComfyUI LTX split-RoPE helpers | explicit deterministic diagnostic positions",
+        f"REAL WEIGHT PROJECTIONS EXECUTED: {weights.linear_count} | formats: {quant_summary}",
+        f"VIDEO OUTPUT: {tuple(video_out.shape)} | finite=True | RMS={video_out.square().mean().sqrt().item():.7g}",
+        f"AUDIO OUTPUT: {tuple(audio_out.shape)} | finite=True | RMS={audio_out.square().mean().sqrt().item():.7g}",
+        f"FORWARD TIME: {elapsed_ms:.3f} ms | CUDA PEAK ALLOCATED: {peak_mb:.1f} MiB",
+        "RESULT: PASS",
+        "SCOPE: one real-weight AV transformer block with actual connector contexts; hidden activations and timestep modulation are synthetic. Not full-model inference or generation.",
+    ])
+    print(
+        f"[LTX-2 BETA B5.0] block={block_index} | projections={weights.linear_count} | "
+        f"video={tuple(video_out.shape)} | audio={tuple(audio_out.shape)} | "
+        f"finite=True | time={elapsed_ms:.1f}ms"
+    )
+    del weights, reader, vctx, actx, mask, video, audio, video_out, audio_out
+    torch.cuda.empty_cache()
+    return report
+
+
+class LTX2AVBlockForwardProbe:
+    @classmethod
+    def INPUT_TYPES(cls):
+        choices = _gguf_file_choices() or ["<no GGUF files found in diffusion_models>"]
+        return {
+            "required": {
+                "checkpoint": (choices,),
+                "block_index": ("INT", {"default": 10, "min": 0, "max": 47}),
+                "video_context": ("LTX2_VIDEO_CONTEXT",),
+                "audio_context": ("LTX2_AUDIO_CONTEXT",),
+                "attention_mask": ("LTX2_ATTENTION_MASK",),
+                "video_tokens": ("INT", {"default": 8, "min": 1, "max": 32}),
+                "audio_tokens": ("INT", {"default": 8, "min": 1, "max": 32}),
+            }
+        }
+
+    RETURN_TYPES = ("STRING",)
+    RETURN_NAMES = ("report",)
+    FUNCTION = "run"
+    CATEGORY = "LTX-2 Beta/Diagnostics"
+    OUTPUT_NODE = True
+
+    def run(self, checkpoint, block_index, video_context, audio_context,
+            attention_mask, video_tokens, audio_tokens):
+        report = run_av_block(
+            checkpoint, block_index, video_context, audio_context,
+            attention_mask, video_tokens, audio_tokens,
+        )
+        return {"ui": {"text": [report]}, "result": (report,)}
