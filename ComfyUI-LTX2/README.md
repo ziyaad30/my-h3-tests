@@ -198,6 +198,13 @@ Adds **LTX-2 Real Video Text Cross-Attention Check (Test 025)**. It loads the se
 The independent CPU reference separately decodes the checkpoint matrices with `gguf-py` and computes projections, normalization, attention scores, softmax, attended values, and output projection with NumPy. It checks 1 and 4 video query tokens against 5 text-context tokens. This validates the video text-cross-attention module with already-projected-width context vectors; it does not validate the text encoder, caption projection, context masks, prompt AdaLN, or complete block residual path. Run both Q3_K and Q5_K.
 
 
+
+
+### Test 027 — Real Video FFN AdaLN and Gated Residual
+
+Adds **LTX-2 Real Video FFN AdaLN + Gated Residual Check (Test 027)**. It reads the selected block's actual six-group `scale_shift_table` and uses its FFN shift, scale, and gate rows (groups 3, 4, and 5). It applies the official FFN residual-stage order: unweighted full-width RMSNorm, AdaLN scale/shift, the actual quantized FFN input projection and GELU(tanh), the actual quantized output projection, multiplication by the learned gate, and residual addition.
+
+The timestep-conditioned modulation added to the learned table is deterministic synthetic input. This isolates validation of the checkpoint table and FFN residual stage; it does **not** validate the timestep embedding network or its learned AdaLN linear projection. The independent CPU reference uses NumPy for RMSNorm/GELU and gguf-py for Q3_K/Q5_K matrix decoding. Run both Q3_K and Q5_K. CUDA and gguf-py are required; there is no CPU fallback.
 ### Test 026 — Real Video Feed-Forward Network
 
 Adds **LTX-2 Real Video FFN Check (Test 026)**. It validates the selected block's actual video FFN projections, `ff.net.0.proj` and `ff.net.2`, including checkpoint biases, using the Q3_K or Q5_K packed projection path. The activation is the official LTX-2 `GELUApprox` implementation: PyTorch GELU with `approximate="tanh"`. The independent CPU reference decodes the matrices with `gguf-py` and computes both projections and the activation with NumPy. It checks 1- and 4-token inputs for Q3_K (block 10) and Q5_K (block 0). This validates the FFN module, not its preceding AdaLN modulation or gated residual.
