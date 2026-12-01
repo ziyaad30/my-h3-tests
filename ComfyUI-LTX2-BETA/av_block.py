@@ -322,7 +322,10 @@ class GGUFBlockWeights:
             VIDEO_DIM, AUDIO_DIM, HEADS, AUDIO_HEAD_DIM,
             q_pe=video_cross_pe, k_pe=audio_cross_pe,
         )
-        a2v_gate = self.ada(a2v_video_table, v_cross_gate_ts, 4, 5)[0]
+        a2v_gate = (
+            a2v_video_table[4].view(1, 1, 1, VIDEO_DIM)
+            + v_cross_gate_ts
+        ).squeeze(2)
         video = video + a2v * a2v_gate
 
         v2a_a_scaled = a_norm3 * (1 + a2v_a[2]) + a2v_a[3]
@@ -332,7 +335,10 @@ class GGUFBlockWeights:
             AUDIO_DIM, VIDEO_DIM, HEADS, AUDIO_HEAD_DIM,
             q_pe=audio_cross_pe, k_pe=video_cross_pe,
         )
-        v2a_gate = self.ada(a2v_audio_table, a_cross_gate_ts, 4, 5)[0]
+        v2a_gate = (
+            a2v_audio_table[4].view(1, 1, 1, AUDIO_DIM)
+            + a_cross_gate_ts
+        ).squeeze(2)
         audio = audio + v2a * v2a_gate
         del video_pre_av, audio_pre_av, v_norm3, a_norm3, a2v_a_scaled, a2v_v_scaled
         del v2a_a_scaled, v2a_v_scaled, a2v, a2v_gate, v2a, v2a_gate
