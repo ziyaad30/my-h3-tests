@@ -17,8 +17,9 @@ class LTX2KQuantLinear:
     Input and output activations are CUDA float32 matrices shaped
     [tokens, in_features] and [tokens, out_features]. The packed GGUF
     weights remain quantized on the GPU; no expanded weight matrix is
-    materialized. One-token calls use Test 017; batches of four or more
-    use Test 019 based on the GTX 1650 benchmark.
+    materialized. All token counts currently use Test 017. Test 019 is
+    temporarily excluded from this integration path because a real checkpoint
+    Q3_K projection exposed a batch-of-four mismatch.
     """
 
     _FORMATS = {
@@ -133,20 +134,16 @@ class LTX2KQuantLinear:
             device=inputs.device,
             dtype=torch.float32,
         )
-        if token_count >= 4:
-            _fused_kquant_tiled_linear(
-                self.packed_weights, inputs, output,
-                self.out_features, self.in_features, self.blocks_per_row,
-                self.quant_kind, self.block_bytes, tile_tokens=4,
-            )
-            self.last_kernel = "Test 019 tiled"
-        else:
-            _fused_kquant_linear(
-                self.packed_weights, inputs, output,
-                self.out_features, self.in_features, self.blocks_per_row,
-                self.quant_kind, self.block_bytes,
-            )
-            self.last_kernel = "Test 017 batched"
+        # Test 019 is faster in the isolated benchmark, but Test 023 found
+        # a 2.1e-3 mismatch on the real Q3_K checkpoint projection at four
+        # tokens. Keep the integration path on validated Test 017 until Test
+        # 019 passes real-weight comparisons for both Q3_K and Q5_K.
+        _fused_kquant_linear(
+            self.packed_weights, inputs, output,
+            self.out_features, self.in_features, self.blocks_per_row,
+            self.quant_kind, self.block_bytes,
+        )
+        self.last_kernel = "Test 017 batched"
 
         if bias is not None:
             bias_tensor = torch.as_tensor(
