@@ -11,6 +11,7 @@ class LTX2GemmaGGUFLoader:
             "required": {
                 "gemma_gguf": ("STRING", {"default": "models/clip/gemma-3-12b-it-Q3_K_S.gguf"}),
                 "connector_safetensors": ("STRING", {"default": "models/clip/ltx-2-19b-embeddings_connector_distill_bf16.safetensors"}),
+                "llama_wheel_path": ("STRING", {"default": ""}),
                 "gpu_layers": ("INT", {"default": 15, "min": 0, "max": 99}),
                 "context": ("INT", {"default": 512, "min": 128, "max": 8192}),
                 "batch": ("INT", {"default": 128, "min": 1, "max": 2048}),
@@ -22,9 +23,9 @@ class LTX2GemmaGGUFLoader:
     FUNCTION = "load"
     CATEGORY = "LTX-2 Beta/Text"
 
-    def load(self, gemma_gguf, connector_safetensors, gpu_layers, context, batch):
+    def load(self, gemma_gguf, connector_safetensors, llama_wheel_path, gpu_layers, context, batch):
         handle = load_gemma(
-            gemma_gguf, connector_safetensors, gpu_layers, context, batch
+            gemma_gguf, connector_safetensors, gpu_layers, context, batch, llama_wheel_path
         )
         print(
             "[LTX-2 BETA B0] Gemma3 loaded | capture=49x3840 | "
