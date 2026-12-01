@@ -726,17 +726,21 @@ def _real_qk_rope_report(reader, sample_type):
         positions_gpu = torch.from_numpy(positions.copy()).to(device=device)
 
         q_projected_gpu = q_layer(input_gpu, bias=q_bias_gpu)
+        q_projected_gpu_cpu = q_projected_gpu.detach().cpu().numpy()
         q_normed_gpu = torch.nn.functional.rms_norm(
             q_projected_gpu, (q_layer.out_features,), weight=q_norm_gpu, eps=1e-6
         )
+        q_normed_gpu_cpu = q_normed_gpu.detach().cpu().numpy()
         q_actual = _ltx2_video_rope_torch(
             q_normed_gpu.unsqueeze(0), positions_gpu
         ).cpu().numpy()
 
         k_projected_gpu = k_layer(input_gpu, bias=k_bias_gpu)
+        k_projected_gpu_cpu = k_projected_gpu.detach().cpu().numpy()
         k_normed_gpu = torch.nn.functional.rms_norm(
             k_projected_gpu, (k_layer.out_features,), weight=k_norm_gpu, eps=1e-6
         )
+        k_normed_gpu_cpu = k_normed_gpu.detach().cpu().numpy()
         k_actual = _ltx2_video_rope_torch(
             k_normed_gpu.unsqueeze(0), positions_gpu
         ).cpu().numpy()
@@ -752,23 +756,57 @@ def _real_qk_rope_report(reader, sample_type):
         q_reference = _ltx2_video_rope_numpy(q_normed_cpu[None, ...], positions)
         k_reference = _ltx2_video_rope_numpy(k_normed_cpu[None, ...], positions)
 
-        for label, actual, reference, layer in (
-            ("Q", q_actual, q_reference, q_layer),
-            ("K", k_actual, k_reference, k_layer),
+        # Compare Test 017 and Test 019 on the exact same real checkpoint
+        # weights and input vectors. Test 019 is diagnostic only; production
+        # dispatch remains Test 017 until the failing stage is identified.
+        tiled_projection_diffs = {}
+        if token_count >= 4:
+            for label, layer, bias_gpu, reference_projection in (
+                ("Q", q_layer, q_bias_gpu, q_projected_cpu),
+                ("K", k_layer, k_bias_gpu, k_projected_cpu),
+            ):
+                tiled_output = torch.empty(
+                    (token_count, layer.out_features), device=device, dtype=torch.float32
+                )
+                _fused_kquant_tiled_linear(
+                    layer.packed_weights, input_gpu, tiled_output,
+                    layer.out_features, layer.in_features, layer.blocks_per_row,
+                    layer.quant_kind, layer.block_bytes, tile_tokens=4,
+                )
+                tiled_output.add_(bias_gpu)
+                tiled_projection_diffs[label] = float(
+                    np.max(np.abs(tiled_output.detach().cpu().numpy() - reference_projection))
+                )
+
+        failures = []
+        for label, actual, reference, layer, projected_gpu_cpu, projected_cpu, normed_gpu_cpu, normed_cpu in (
+            ("Q", q_actual, q_reference, q_layer, q_projected_gpu_cpu, q_projected_cpu, q_normed_gpu_cpu, q_normed_cpu),
+            ("K", k_actual, k_reference, k_layer, k_projected_gpu_cpu, k_projected_cpu, k_normed_gpu_cpu, k_normed_cpu),
         ):
-            delta = np.abs(actual - reference)
-            max_abs = float(delta.max())
+            projection_diff = float(np.max(np.abs(projected_gpu_cpu - projected_cpu)))
+            norm_diff = float(np.max(np.abs(normed_gpu_cpu - normed_cpu)))
+            rope_diff = float(np.max(np.abs(actual - reference)))
             passed = bool(np.allclose(actual, reference, rtol=1e-4, atol=1e-4))
             lines.extend([
                 f"TOKEN COUNT: {token_count} | PROJECTION: {label}",
                 f"DISPATCHED KERNEL: {layer.last_kernel}",
-                f"MAX ABSOLUTE OUTPUT DIFFERENCE: {max_abs:.9g}",
+                f"PROJECTION MAX ABS DIFFERENCE (GPU vs CPU): {projection_diff:.9g}",
+                f"RMSNORM MAX ABS DIFFERENCE (GPU vs CPU): {norm_diff:.9g}",
+                f"ROPE MAX ABS DIFFERENCE (GPU vs CPU): {rope_diff:.9g}",
+            ])
+            if label in tiled_projection_diffs:
+                lines.append(
+                    f"TEST 019 TILED PROJECTION MAX ABS DIFFERENCE (GPU vs CPU): {tiled_projection_diffs[label]:.9g}"
+                )
+            lines.extend([
                 "COMPARISON TOLERANCE: rtol=1e-4, atol=1e-4",
                 f"COMPARISON: {'PASS' if passed else 'FAIL'}",
                 "",
             ])
             if not passed:
-                raise ValueError("\n".join(lines))
+                failures.append(label)
+        if failures:
+            lines.append("FAILED OUTPUTS: " + ", ".join(failures))
 
     lines.extend([
         "VALIDATION SCOPE:",
