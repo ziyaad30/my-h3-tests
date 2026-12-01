@@ -622,6 +622,128 @@ class LTX2ReferenceOpsAudit(LTX2GGUFInspect):
         print(f"[LTX-2 TEST 006] {len(reader.tensors)} tensors | {block_count} blocks")
         return {"ui": {"text": [report]}, "result": (report,)}
 
+
+def _checkpoint_parameter_audit_report(reader):
+    """Inventory parameter families and their per-block coverage from GGUF directory metadata."""
+    block_re = re.compile(r"^.*?transformer_blocks\\.(\\d+)\\.(.+)$")
+    blocks = defaultdict(list)
+    outside = []
+    for name, dims, kind, _offset in reader.tensors:
+        match = block_re.match(name)
+        if match:
+            blocks[int(match.group(1))].append((match.group(2), dims, kind))
+        else:
+            outside.append((name, dims, kind))
+
+    def family(path):
+        low = path.lower()
+        if "norm" in low or low.endswith(".weight") and any(x in low for x in ("norm", "ln_")):
+            return "NORMS"
+        if low.endswith(".bias"):
+            return "BIASES"
+        if "scale_shift" in low or "adaln" in low or "modulation" in low:
+            return "MODULATION"
+        if any(x in low for x in ("to_q.", "to_k.", "to_v.", "to_out.",
+                                  "q_proj", "k_proj", "v_proj", "out_proj",
+                                  "proj.weight", "patchify", "proj_out")):
+            return "PROJECTIONS"
+        if any(x in low for x in ("embed", "embedding", "time", "caption", "position", "pos_embed")):
+            return "EMBEDDING / CONDITIONING"
+        return "OTHER BLOCK PARAMETERS"
+
+    family_counts = Counter()
+    path_shapes = defaultdict(Counter)
+    path_blocks = defaultdict(set)
+    per_block_family = defaultdict(Counter)
+    for block_id, entries in blocks.items():
+        for path, dims, kind in entries:
+            group = family(path)
+            family_counts[group] += 1
+            path_shapes[(group, path)][(tuple(dims), kind)] += 1
+            path_blocks[(group, path)].add(block_id)
+            per_block_family[block_id][group] += 1
+
+    quant_counts = Counter(reader_type_name(kind) for _name, _dims, kind, _off in reader.tensors)
+    block_ids = sorted(blocks)
+    lines = [
+        f"FILE: {os.path.basename(reader.path)}",
+        f"TEST 007 | {len(reader.tensors)} tensors | {len(block_ids)} transformer blocks",
+        "SOURCE: GGUF tensor directory only (names, dimensions, quant types).",
+        "DIMENSION NOTE: dimensions are in GGUF file order, not PyTorch Linear order.",
+        "",
+        "QUANTIZATION COUNTS:",
+    ]
+    for kind, count in sorted(quant_counts.items()):
+        lines.append(f"  {kind}: {count}")
+
+    lines.extend(["", "BLOCK PARAMETER FAMILIES (tensor counts):"])
+    for group in ("NORMS", "BIASES", "MODULATION", "PROJECTIONS",
+                  "EMBEDDING / CONDITIONING", "OTHER BLOCK PARAMETERS"):
+        lines.append(f"  {group}: {family_counts[group]}")
+
+    lines.extend(["", "EXACT PARAMETER PATHS (shape, type, observed block coverage):"])
+    for group in ("NORMS", "BIASES", "MODULATION", "PROJECTIONS",
+                  "EMBEDDING / CONDITIONING", "OTHER BLOCK PARAMETERS"):
+        entries = [(path, variants) for (family_name, path), variants in path_shapes.items()
+                   if family_name == group]
+        if not entries:
+            continue
+        lines.append(f"  {group}:")
+        for path, variants in sorted(entries):
+            coverage = len(path_blocks[(group, path)])
+            shape_text = "; ".join(
+                f"{list(dims)} {reader_type_name(kind)} x{count}"
+                for (dims, kind), count in variants.most_common()
+            )
+            lines.append(f"    {path}: {shape_text} | blocks {coverage}/{len(block_ids)}")
+
+    lines.extend(["", "PER-BLOCK FAMILY COUNTS:"])
+    for block_id in block_ids:
+        counts = per_block_family[block_id]
+        lines.append(
+            f"  block {block_id}: " + ", ".join(
+                f"{group}={counts[group]}" for group in (
+                    "NORMS", "BIASES", "MODULATION", "PROJECTIONS",
+                    "EMBEDDING / CONDITIONING", "OTHER BLOCK PARAMETERS"
+                ) if counts[group]
+            )
+        )
+
+    lines.extend(["", f"NON-BLOCK TENSORS: {len(outside)}"])
+    for name, dims, kind in outside:
+        lines.append(f"  {name}: {list(dims)} {reader_type_name(kind)}")
+
+    lines.extend([
+        "",
+        "VALIDATION SCOPE:",
+        "  This audit inventories parameter names, shapes, quantization types, and block coverage.",
+        "  It does not infer missing values, load tensor payloads, or validate numerical weights.",
+        "  A path appearing in every block is a structural observation, not proof of its runtime use.",
+    ])
+    return "\\n".join(lines)
+
+
+class LTX2CheckpointParameterAudit(LTX2GGUFInspect):
+    RETURN_NAMES = ("checkpoint_parameter_audit",)
+    FUNCTION = "inspect_checkpoint_parameters"
+    CATEGORY = "LTX-2/Diagnostics"
+
+    def inspect_checkpoint_parameters(self, checkpoint):
+        if checkpoint.startswith("<no .gguf"):
+            raise FileNotFoundError(
+                "No .gguf files were found in ComfyUI's diffusion-model folders."
+            )
+        reader = GGUFReader(_resolve_diffusion_gguf(checkpoint))
+        report = _checkpoint_parameter_audit_report(reader)
+        block_count = len({
+            int(match.group(1)) for tensor in reader.tensors
+            if (match := re.search(r"transformer_blocks\\.(\\d+)\\.", tensor[0]))
+        })
+        print("[LTX-2 TEST 007] checkpoint parameter audit completed")
+        print(f"[LTX-2 TEST 007] {len(reader.tensors)} tensors | {block_count} blocks")
+        return {"ui": {"text": [report]}, "result": (report,)}
+
+
 NODE_CLASS_MAPPINGS = {
     "LTX2GGUFInspect": LTX2GGUFInspect,
     "LTX2StructureInspect": LTX2StructureInspect,
@@ -629,6 +751,7 @@ NODE_CLASS_MAPPINGS = {
     "LTX2ArchitectureAudit": LTX2ArchitectureAudit,
     "LTX2ReferenceArchitecture": LTX2ReferenceArchitecture,
     "LTX2ReferenceOpsAudit": LTX2ReferenceOpsAudit,
+    "LTX2CheckpointParameterAudit": LTX2CheckpointParameterAudit,
 }
 NODE_DISPLAY_NAME_MAPPINGS = {
     "LTX2GGUFInspect": "LTX-2 GGUF Inspect (Test 001)",
@@ -637,4 +760,5 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     "LTX2ArchitectureAudit": "LTX-2 Architecture Audit (Test 004)",
     "LTX2ReferenceArchitecture": "LTX-2 Reference Architecture (Test 005)",
     "LTX2ReferenceOpsAudit": "LTX-2 Reference Operations Audit (Test 006)",
+    "LTX2CheckpointParameterAudit": "LTX-2 Checkpoint Parameter Audit (Test 007)",
 }
