@@ -139,7 +139,7 @@ def run_b51(checkpoint, video_latent, audio_latent, video_context, audio_context
         for i in range(block_count):
             idx = block_start + i
             bw = GGUFBlockWeights(reader, idx)
-            stage_trace = {}
+            stage_trace = {"trace_video_ffn": idx >= 45}
             vo, ao = bw.forward(
                 vo, ao, vctx, actx, mask, vpe, ape, vcross, across,
                 modulation=modulation, stage_trace=stage_trace,
@@ -185,6 +185,29 @@ def run_b51(checkpoint, video_latent, audio_latent, video_context, audio_context
         *[
             f"  {idx:02d} | " + " | ".join(f"{trace.get(key, float('nan')):.7g}" for key in ("audio_self", "audio_text", "audio_v2a", "audio_ffn"))
             for idx, trace in audio_stage_rms
+        ],
+        "FFN DETAIL RMS (audio blocks 4-5; video blocks 45-47):",
+        *[
+            f"  {idx:02d} | " + " | ".join(
+                f"{key}={trace[key]:.7g}" for key in (
+                    "audio_ffn_residual_in", "audio_ffn_norm_adaln",
+                    "audio_ff_input", "audio_ff_project", "audio_ff_gelu",
+                    "audio_ff_output", "audio_ffn_gate",
+                    "audio_ffn_gated_update", "audio_ffn_residual_out"
+                ) if key in trace
+            )
+            for idx, trace in audio_stage_rms if idx in (4, 5)
+        ],
+        *[
+            f"  VIDEO {idx:02d} | " + " | ".join(
+                f"{key}={trace[key]:.7g}" for key in (
+                    "video_ffn_residual_in", "video_ffn_norm_adaln",
+                    "ff_input", "ff_project", "ff_gelu", "ff_output",
+                    "video_ffn_gate", "video_ffn_gated_update",
+                    "video_ffn_residual_out"
+                ) if key in trace
+            )
+            for idx, trace in audio_stage_rms if idx in (45, 46, 47)
         ],
         f"VIDEO OUTPUT: {tuple(vo.shape)} | finite=True | RMS={vo.square().mean().sqrt().item():.7g}",
         f"AUDIO OUTPUT: {tuple(ao.shape)} | finite=True | RMS={ao.square().mean().sqrt().item():.7g}",
