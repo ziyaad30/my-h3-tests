@@ -114,6 +114,7 @@ try:
         blocks_per_row: _tl.constexpr,
         quant_kind: _tl.constexpr,
         block_bytes: _tl.constexpr,
+        rows: _tl.constexpr,
         TILE: _tl.constexpr,
     ):
         row = _tl.program_id(0)
@@ -205,6 +206,7 @@ try:
     _LTX2_FUSED_KQUANT_BATCH_KERNEL = _ltx2_fused_kquant_matvec_batch
 except Exception:
     _LTX2_FUSED_KQUANT_KERNEL = None
+    _LTX2_FUSED_KQUANT_BATCH_KERNEL = None
 
 
 def _fused_kquant_matvec_report(reader, sample_type, reference_chunk_blocks=4096):
@@ -305,6 +307,7 @@ def _fused_kquant_matvec_report(reader, sample_type, reference_chunk_blocks=4096
         blocks_per_row,
         quant_kind,
         block_bytes,
+        rows,
         columns,
         num_warps=8,
     )
