@@ -38,9 +38,21 @@ def _load_one_connector(checkpoint_path: str,prefix: str):
     if not path.is_file():
         raise FileNotFoundError(f"Connector checkpoint not found: {path}")
     module=_new_connector()
-    expected=module.state_dict()
-    expected_shapes={name:tuple(tensor.shape) for name,tensor in expected.items()}
-    del expected
+    # ComfyUI may enable lazy Linear initialization (AIMDO). In that mode,
+    # Linear weights are deliberately absent from module.state_dict() until
+    # load_state_dict() receives their checkpoint tensors. Build the expected
+    # schema from the module graph rather than the incomplete initial state.
+    expected_shapes={
+        name:tuple(tensor.shape)
+        for name,tensor in module.state_dict().items()
+    }
+    for module_name, submodule in module.named_modules():
+        if isinstance(submodule, torch.nn.Linear):
+            weight_name=f"{module_name}.weight" if module_name else "weight"
+            bias_name=f"{module_name}.bias" if module_name else "bias"
+            expected_shapes[weight_name]=(submodule.out_features,submodule.in_features)
+            if submodule.bias is not None or getattr(submodule,"comfy_need_lazy_init_bias",False):
+                expected_shapes[bias_name]=(submodule.out_features,)
     with safe_open(str(path),framework="pt",device="cpu") as sf:
         actual_keys={key[len(prefix):] for key in sf.keys() if key.startswith(prefix)}
         expected_keys=set(expected_shapes)
@@ -48,29 +60,38 @@ def _load_one_connector(checkpoint_path: str,prefix: str):
         unexpected=sorted(actual_keys-expected_keys)
         if missing or unexpected:
             raise RuntimeError(
-                f"Connector state-dict mismatch for {prefix.rstrip('.')}. "
-                f"module={type(module).__module__}.{type(module).__name__}; "
-                f"module_tensor_count={len(expected_keys)}; checkpoint_tensor_count={len(actual_keys)}; "
-                f"missing_from_checkpoint={missing}; unexpected_in_checkpoint={unexpected}; "
-                f"module_expected_keys={sorted(expected_keys)}; "
-                f"checkpoint_keys={sorted(actual_keys)}"
+                f"Connector checkpoint schema mismatch for {prefix.rstrip('.')}: "
+                f"missing={missing}; unexpected={unexpected}"
             )
         if len(actual_keys)!=29:
             raise RuntimeError(f"Expected 29 tensors for {prefix.rstrip('.')}, found {len(actual_keys)}")
         state={}
-        for name in sorted(expected_keys):
+        for name in sorted(actual_keys):
             full_name=prefix+name
             tensor_slice=sf.get_slice(full_name)
             actual_shape=tuple(tensor_slice.get_shape())
             if actual_shape!=expected_shapes[name]:
-                raise RuntimeError(f"Shape mismatch for {full_name}: checkpoint={actual_shape}, module={expected_shapes[name]}")
+                raise RuntimeError(
+                    f"Shape mismatch for {full_name}: checkpoint={actual_shape}, "
+                    f"module={expected_shapes[name]}"
+                )
             tensor=sf.get_tensor(full_name)
             if tensor.dtype!=torch.bfloat16:
                 raise RuntimeError(f"Expected BF16 tensor {full_name}, found {tensor.dtype}")
             state[name]=tensor
+    # Strict loading populates ComfyUI's lazily-created Linear parameters.
     incompatible=module.load_state_dict(state,strict=True)
     if incompatible.missing_keys or incompatible.unexpected_keys:
-        raise RuntimeError(f"Strict connector load failed: missing={incompatible.missing_keys}, unexpected={incompatible.unexpected_keys}")
+        raise RuntimeError(
+            f"Strict connector load failed: missing={incompatible.missing_keys}, "
+            f"unexpected={incompatible.unexpected_keys}"
+        )
+    loaded_keys=set(module.state_dict())
+    if loaded_keys!=expected_keys:
+        raise RuntimeError(
+            f"Connector did not materialize its complete state: "
+            f"loaded={len(loaded_keys)}, expected={len(expected_keys)}"
+        )
     del state
     module.eval()
     return module
