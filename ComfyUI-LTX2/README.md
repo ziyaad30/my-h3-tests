@@ -18,6 +18,12 @@ Expected console output is deliberately short:
 
 The node's STRING output contains a compact metadata and tensor sample report.
 
+## Second milestone: Test 002
+
+Adds **LTX-2 Structure Inspect (Test 002)** in the same category. It scans the complete GGUF tensor directory (names, dimensions and quant types only) and reports detected transformer block indices, audio/video/shared tensor-name groups, attention/feed-forward/modulation/projection samples, and selected metadata. It does not read tensor payloads, allocate model weights, or run inference.
+
+Use the same checkpoint dropdown. The STRING output contains the structure report; the console prints only the versioned test line and tensor/block counts.
+
 ## Development rules
 
 - Keep this implementation isolated from `ComfyUI-H3`.
