@@ -169,6 +169,6 @@ The call interface accepts a CUDA FP32 activation matrix shaped `[tokens, in_fea
 
 Adds **LTX-2 Real Q Projection + RMSNorm Check (Test 022)**. Unlike Test 021's synthetic bias, this check reads the selected checkpoint's actual `attn1.to_q.weight`, `attn1.to_q.bias`, and `attn1.q_norm.weight` tensors. It supports F32/BF16 bias and norm vectors and Q3_K/Q5_K packed projection weights.
 
-The test applies the reusable quantized linear layer, adds the checkpoint bias, reshapes the output to the LTX-2 video reference head layout (32 × 128), and applies per-head RMSNorm with epsilon 1e-6. The reference independently decodes the packed projection with `gguf-py` and performs the projection, bias addition, and RMSNorm with NumPy on CPU. It checks 1-token and 4-token dispatch paths.
+The test applies the reusable quantized linear layer, adds the checkpoint bias, and applies the checkpoint's full-width Q RMSNorm (4096 learned values) with epsilon 1e-6. The upstream LTX-2 implementation constructs this as `RMSNorm(inner_dim)` before the attention backend reshapes Q into 32 heads × 128 dimensions; it is not a separate 128-value RMSNorm per head. The reference independently decodes the packed projection with `gguf-py` and performs the projection, bias addition, and full-width RMSNorm with NumPy on CPU. It checks 1-token and 4-token dispatch paths.
 
 This is a real checkpoint projection plus normalization test. It does not yet apply RoPE or execute attention.
