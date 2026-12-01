@@ -119,16 +119,7 @@ def _real_video_block_path_report(reader, sample_type):
     timestep = np.float32(500.0)
     lines = [
         f"FILE: {os.path.basename(reader.path)}",
-        "TEST 034 | isolated video self-attention sequence stages",
-        f"QUANTIZATION: {sample_type} | BLOCK: {block_id}",
-        "VIDEO WIDTH: 4096 | HEADS: 32 x 128 | FFN: 4096 -> 16384 -> 4096",
-        "TIMESTEP: 500, shared across all video tokens",
-        "BLOCK ORDER: self-attention -> text cross-attention -> FFN",
-        "CROSS-ATTENTION MODE: direct post-self-attention RMSNorm + attention + residual",
-        "SCALE_SHIFT_TABLE: six groups; no cross-attention AdaLN groups in this checkpoint table",
-        "TEXT CONTEXT: 32 deterministic synthetic vectors, already in 4096D context space",
-        "ROPE: split 3-axis video RoPE on self-attention Q/K only; none on text cross-attention",
-        "",
+        f"TEST 034 | {sample_type} | BLOCK {block_id}",
     ]
     # Keep ComfyUI output compact: tensor inventory is available from the
     # checkpoint inspector and is not repeated for every sequence run.
@@ -269,29 +260,13 @@ def _real_video_block_path_report(reader, sample_type):
             diff=float(np.max(np.abs(actual_np-expected)))
             passed=bool(np.allclose(actual_np,expected,rtol=1e-4,atol=1e-4))
             stage_results.append((label,diff,passed))
-            if not passed: failures.append(f"{token_count} tokens: {label}")
         worst_label,worst_diff,_=max(stage_results,key=lambda item:item[1])
         failed_labels=[label for label,_,passed in stage_results if not passed]
+        first_failure=failed_labels[0] if failed_labels else "NONE"
         lines.append(
-            f"SUMMARY | VIDEO TOKENS: {token_count} | TEXT TOKENS: {context_tokens} | "
-            f"RESULT: {'FAIL' if failed_labels else 'PASS'} | "
-            f"WORST: {worst_label} {worst_diff:.6g} | "
-            f"FAILED STAGES: {len(failed_labels)}/{len(stage_results)}"
+            f"TOKENS {token_count} | {'FAIL' if failed_labels else 'PASS'} | "
+            f"FIRST FAILURE: {first_failure} | WORST: {worst_label} {worst_diff:.6g}"
         )
-        if failed_labels:
-            lines.append("FAILED: "+", ".join(failed_labels))
-
-    lines.append(
-        "SCOPE: synthetic video/text activations; video-only SA -> text CA -> FFN; "
-        "no AV exchange, prompt AdaLN, patchification or production masks/positions."
-    )
-    if failures:
-        lines.append("OVERALL: FAIL")
-        # Return a compact report rather than raising a ValueError containing
-        # the complete diagnostic (which ComfyUI duplicates in its traceback).
-        lines.append("FAILED STAGES: " + "; ".join(failures))
-    else:
-        lines.append("OVERALL: PASS")
     return "\n".join(lines)
 
 
