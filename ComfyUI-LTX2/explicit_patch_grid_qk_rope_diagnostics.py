@@ -27,8 +27,8 @@ class LTX2ExplicitPatchGridQKRoPECheck(LTX2GGUFInspect):
         required = base["required"]
         required["sample_type"] = (["Q3_K", "Q5_K"],)
         required["grid_frames"] = ("INT", {"default": 2, "min": 1, "max": 64})
-        required["grid_height"] = ("INT", {"default": 2, "min": 1, "max": 128})
-        required["grid_width"] = ("INT", {"default": 2, "min": 1, "max": 128})
+        required["grid_height"] = ("INT", {"default": 4, "min": 1, "max": 128})
+        required["grid_width"] = ("INT", {"default": 4, "min": 1, "max": 128})
         required["fps"] = ("FLOAT", {"default": 24.0, "min": 0.001, "max": 240.0, "step": 0.001})
         required["patch_size"] = ("INT", {"default": 1, "min": 1, "max": 16})
         required["temporal_scale"] = ("INT", {"default": 8, "min": 1, "max": 64})
@@ -75,17 +75,18 @@ class LTX2ExplicitPatchGridQKRoPECheck(LTX2GGUFInspect):
 
         reader = GGUFReader(_resolve_diffusion_gguf(checkpoint))
         report = _real_qk_rope_report(
-            reader, sample_type, positions_override=positions
+            reader, sample_type, positions_override=positions, token_counts=(8, 16, 32)
         )
         total_tokens = int(positions.shape[2])
-        selected = np.linspace(0, total_tokens - 1, num=4, dtype=np.int64)
+        selected = np.linspace(0, total_tokens - 1, num=32, dtype=np.int64)
         header = [
             f"TEST 044 | explicit patch-grid positions + real checkpoint Q/K + RoPE",
             f"GRID: frames={grid_frames}, height={grid_height}, width={grid_width}",
             f"PATCH SIZE: (1, {patch_size}, {patch_size})",
             f"SCALE: temporal={temporal_scale}, spatial={spatial_scale}",
             f"FPS: {fps:.9g} | CAUSAL FIX: {bool(causal_fix)}",
-            f"GRID TOKENS: {total_tokens} | Q/K test samples: {selected.tolist()}",
+            f"GRID TOKENS: {total_tokens} | TEST TOKEN COUNTS: 8, 16, 32",
+            f"32-token position indices: {selected.tolist()}",
             "POSITION SOURCE: explicit diagnostic inputs; no LATENT input or sampler required",
             "CONFIG WARNING: RoPE theta/max_pos/head settings remain the existing LTX-2 reference constants; this test does not prove they are embedded in the distilled GGUF.",
             "",
@@ -113,7 +114,7 @@ class LTX2ExplicitPatchGridQKRoPECheck(LTX2GGUFInspect):
         )
         report = "\n".join(header) + report
         print(
-            f"[LTX-2 TEST 044] {sample_type} | {total_tokens} grid tokens | "
+            f"[LTX-2 TEST 044] {sample_type} | 8/16/32 QK tokens | {total_tokens} grid tokens | "
             f"sampled {selected.tolist()}"
         )
         return {"ui": {"text": [report]}, "result": (report,)}
