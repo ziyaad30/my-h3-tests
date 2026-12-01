@@ -29,7 +29,9 @@ def _output_embedding(weights, prefix, timestep, batch, width):
     hidden = weights.global_linear(
         f"{prefix}.emb.timestep_embedder.linear_2.weight", hidden, width, width
     )
-    return F.silu(hidden).reshape(batch, 1, width)
+    # AdaLayerNormSingle returns the raw TimestepEmbedding output here;
+    # its separate SiLU is applied only before the modulation linear layer.
+    return hidden.reshape(batch, 1, width)
 
 
 def _output_table(reader, name, width):
@@ -84,9 +86,8 @@ def run_b7(checkpoint, video_latent, audio_latent, video_context, audio_context,
         audio_samples = audio_input["samples"]
         if video_tokens.shape[1] != video_samples.shape[2] * video_samples.shape[3] * video_samples.shape[4]:
             raise ValueError("Video output token count does not match the original latent grid")
-        video_patchifier = __import__(
-            "comfy.ldm.lightricks.symmetric_patchifier", fromlist=["SymmetricPatchifier"]
-        ).SymmetricPatchifier(1, start_end=True)
+        from comfy.ldm.lightricks.symmetric_patchifier import AudioPatchifier, SymmetricPatchifier
+        video_patchifier = SymmetricPatchifier(1, start_end=True)
         video_velocity = video_patchifier.unpatchify(
             latents=video_tokens,
             output_height=video_samples.shape[3],
@@ -94,10 +95,7 @@ def run_b7(checkpoint, video_latent, audio_latent, video_context, audio_context,
             output_num_frames=video_samples.shape[2],
             out_channels=LATENT_CHANNELS,
         )
-        audio_patchifier_module = __import__(
-            "comfy.ldm.lightricks.symmetric_patchifier", fromlist=["AudioPatchifier"]
-        )
-        audio_patchifier = audio_patchifier_module.AudioPatchifier(1, start_end=True)
+        audio_patchifier = AudioPatchifier(1, start_end=True)
         audio_velocity = audio_patchifier.unpatchify(
             audio_tokens, channels=AUDIO_CHANNELS, freq=AUDIO_FREQ
         )
@@ -116,7 +114,6 @@ def run_b7(checkpoint, video_latent, audio_latent, video_context, audio_context,
 
         outputs["video"] = {**video_input, "samples": video_velocity.to(video_samples.dtype)}
         outputs["audio"] = {**audio_input, "samples": audio_velocity.to(audio_samples.dtype)}
-        stage_times["total_ms"] = stage_times["video_ms"] + stage_times["audio_ms"]
         del weights, video_tokens, audio_tokens, video_hidden, audio_hidden
         torch.cuda.empty_cache()
 
