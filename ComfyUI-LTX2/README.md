@@ -164,3 +164,11 @@ Adds `quant_linear.py` with `LTX2KQuantLinear`, a reusable CUDA linear-projectio
 The call interface accepts a CUDA FP32 activation matrix shaped `[tokens, in_features]` and an optional FP32 bias vector. It dispatches one-token and smaller calls to the Test 017 batched kernel, and calls with four or more tokens to the Test 019 tiled kernel. Bias is added after the quantized projection. The first implementation deliberately requires CUDA FP32 activations; other activation dtypes and fused bias handling are not claimed.
 
 **LTX-2 Reusable K-Quant Linear Check (Test 021)** validates GGUF loading, persistent packed-weight storage, token-count dispatch, and optional bias addition at 1, 4, 8, and 16 tokens. It compares against independent `gguf-py` chunk decoding and NumPy matrix multiplication. This is the first reusable layer interface, not yet a complete transformer projection path: normalization, attention, RoPE, residual/gating, and full model execution remain to be integrated and validated.
+
+### Test 022 — Real Q Projection, Checkpoint Bias, and Q RMSNorm
+
+Adds **LTX-2 Real Q Projection + RMSNorm Check (Test 022)**. Unlike Test 021's synthetic bias, this check reads the selected checkpoint's actual `attn1.to_q.weight`, `attn1.to_q.bias`, and `attn1.q_norm.weight` tensors. It supports F32/BF16 bias and norm vectors and Q3_K/Q5_K packed projection weights.
+
+The test applies the reusable quantized linear layer, adds the checkpoint bias, reshapes the output to the LTX-2 video reference head layout (32 × 128), and applies per-head RMSNorm with epsilon 1e-6. The reference independently decodes the packed projection with `gguf-py` and performs the projection, bias addition, and RMSNorm with NumPy on CPU. It checks 1-token and 4-token dispatch paths.
+
+This is a real checkpoint projection plus normalization test. It does not yet apply RoPE or execute attention.
