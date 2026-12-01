@@ -55,7 +55,7 @@ def _final_stream(weights, hidden, prefix, table_name, projection_name, width, t
 
 
 def run_b7(checkpoint, video_latent, audio_latent, video_context, audio_context,
-           attention_mask, timestep, frame_rate, causal_temporal_positioning):
+           attention_mask, timestep, frame_rate, causal_temporal_positioning, quiet=False):
     from .av_latent_probe import run_b51
 
     outputs = {}
@@ -130,11 +130,12 @@ def run_b7(checkpoint, video_latent, audio_latent, video_context, audio_context,
         f"OUTPUT HEADS: video={stage_times['video_ms']:.1f} ms | audio={stage_times['audio_ms']:.1f} ms",
         "RESULT: EXECUTED | sampler and VAE decode remain next",
     ])
-    print(
-        f"[LTX-2 BETA B7] 48 blocks | video={tuple(outputs['video']['samples'].shape)} "
-        f"| audio={tuple(outputs['audio']['samples'].shape)} | finite=True"
-    )
-    return outputs["video"], outputs["audio"], report
+    if not quiet:
+        print(
+            f"[LTX-2 BETA B7] 48 blocks | video={tuple(outputs['video']['samples'].shape)} "
+            f"| audio={tuple(outputs['audio']['samples'].shape)} | finite=True"
+        )
+        return outputs["video"], outputs["audio"], report
 
 
 class LTX2AVFinalOutputProbe:
