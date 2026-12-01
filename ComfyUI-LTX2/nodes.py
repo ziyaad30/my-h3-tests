@@ -29,6 +29,7 @@ from .attention_diagnostics import (
 )
 from .video_ffn_diagnostics import LTX2RealVideoFFNCheck
 from .video_ffn_adaln_diagnostics import LTX2RealVideoFFNAdalnCheck
+from .video_adaln_timestep_diagnostics import LTX2RealVideoAdalnTimestepCheck
 from .triton_kquant import (
     LTX2FusedKQuantTritonMatVec,
     LTX2FusedKQuantTritonBatchedLinear,
@@ -65,6 +66,7 @@ NODE_CLASS_MAPPINGS = {
     "LTX2RealVideoTextCrossAttentionCheck": LTX2RealVideoTextCrossAttentionCheck,
     "LTX2RealVideoFFNCheck": LTX2RealVideoFFNCheck,
     "LTX2RealVideoFFNAdalnCheck": LTX2RealVideoFFNAdalnCheck,
+    "LTX2RealVideoAdalnTimestepCheck": LTX2RealVideoAdalnTimestepCheck,
 }
 
 NODE_DISPLAY_NAME_MAPPINGS = {
@@ -95,4 +97,5 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     "LTX2RealVideoTextCrossAttentionCheck": "LTX-2 Real Video Text Cross-Attention Check (Test 025)",
     "LTX2RealVideoFFNCheck": "LTX-2 Real Video FFN Check (Test 026)",
     "LTX2RealVideoFFNAdalnCheck": "LTX-2 Real Video FFN AdaLN + Gated Residual Check (Test 027)",
+    "LTX2RealVideoAdalnTimestepCheck": "LTX-2 Real Video AdaLN Timestep Check (Test 028)",
 }
