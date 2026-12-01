@@ -382,15 +382,123 @@ class LTX2ArchitectureAudit(LTX2GGUFInspect):
 
 
 
+def _reference_architecture_report(reader):
+    """Compare checkpoint projection shapes with the official LTX-2 transformer config."""
+    block_re = re.compile(r"^.*?transformer_blocks\.(\d+)\.(.+)$")
+    blocks = defaultdict(dict)
+    for name, dims, kind, _offset in reader.tensors:
+        match = block_re.match(name)
+        if match:
+            blocks[int(match.group(1))][match.group(2)] = (dims, kind)
+
+    # Official Lightricks LTXModel defaults: video 32x128, audio 32x64.
+    # The GGUF dimensions independently validate the corresponding inner widths.
+    specs = {
+        "attn1": (4096, 4096, 32, 128, "video self-attention"),
+        "attn2": (4096, 4096, 32, 128, "video text cross-attention"),
+        "audio_attn1": (2048, 2048, 32, 64, "audio self-attention"),
+        "audio_attn2": (2048, 2048, 32, 64, "audio text cross-attention"),
+        "audio_to_video_attn": (4096, 2048, 32, 64, "video queries; audio context"),
+        "video_to_audio_attn": (2048, 4096, 32, 64, "audio queries; video context"),
+    }
+    lines = [
+        f"FILE: {os.path.basename(reader.path)}",
+        f"TEST 005 | {len(reader.tensors)} tensors | {len(blocks)} transformer blocks",
+        "REFERENCE: Lightricks/LTX-2 BasicAVTransformerBlock and LTXModel",
+        "The head configuration below comes from official model defaults; it is not encoded by projection shapes alone.",
+        "",
+        "ATTENTION CONFIGURATION AND CHECKPOINT SHAPE VALIDATION:",
+    ]
+    failures = []
+    for module, (query_dim, context_dim, heads, head_dim, role) in specs.items():
+        inner = heads * head_dim
+        lines.append(
+            f"  {module}: {role} | heads={heads} | head_dim={head_dim} | inner={inner}"
+        )
+        expected = {
+            "to_q.weight": (query_dim, inner),
+            "to_k.weight": (context_dim, inner),
+            "to_v.weight": (context_dim, inner),
+            "to_out.0.weight": (inner, query_dim),
+        }
+        for suffix, wanted in expected.items():
+            counts = Counter()
+            for block_id, members in blocks.items():
+                item = members.get(module + "." + suffix)
+                if item is None:
+                    counts["MISSING"] += 1
+                else:
+                    dims, kind = item
+                    counts[(tuple(dims), kind)] += 1
+                    if tuple(dims) != wanted:
+                        failures.append(f"block {block_id} {module}.{suffix}: got {list(dims)}, expected {list(wanted)}")
+            observed = "; ".join(
+                f"{list(key[0])} {reader_type_name(key[1])} x{count}"
+                for key, count in counts.items() if key != "MISSING"
+            )
+            if counts["MISSING"]:
+                observed += f"; missing x{counts['MISSING']}"
+            lines.append(f"    {suffix}: {observed or 'not found'}")
+
+    lines.extend([
+        "",
+        "OFFICIAL BLOCK EXECUTION ORDER:",
+        "  1. Video self-attention (attn1), then video text cross-attention (attn2).",
+        "  2. Audio self-attention (audio_attn1), then audio text cross-attention (audio_attn2).",
+        "  3. Audio-to-video cross-attention, using video Q and audio K/V.",
+        "  4. Video-to-audio cross-attention, using audio Q and video K/V.",
+        "  5. Video FFN and audio FFN, each with its own AdaLN modulation and gated residual.",
+        "",
+        "MODULATION:",
+        "  Video and audio stream modulation tables each contain six parameter groups:",
+        "  three for self-attention and three for the FFN in this checkpoint layout.",
+        "  Cross-modal scale/shift tables contain four affine groups plus one output gate.",
+        "",
+        "IMPORTANT:",
+        "  This is a reference architecture/shape audit, not an inference implementation.",
+        "  Confirm exact checkpoint revision and model config before treating reference defaults",
+        "  such as head counts or positional-embedding settings as checkpoint metadata.",
+    ])
+    lines.append(
+        "SHAPE VALIDATION: " + ("FAILED" if failures else "PASSED for all observed attention projections")
+    )
+    for failure in failures[:40]:
+        lines.append("  " + failure)
+    return "\n".join(lines), bool(failures)
+
+
+class LTX2ReferenceArchitecture(LTX2GGUFInspect):
+    RETURN_NAMES = ("reference_architecture",)
+    FUNCTION = "inspect_reference_architecture"
+    CATEGORY = "LTX-2/Diagnostics"
+
+    def inspect_reference_architecture(self, checkpoint):
+        if checkpoint.startswith("<no .gguf"):
+            raise FileNotFoundError(
+                "No .gguf files were found in ComfyUI's diffusion-model folders."
+            )
+        reader = GGUFReader(_resolve_diffusion_gguf(checkpoint))
+        report, failed = _reference_architecture_report(reader)
+        block_count = len({int(match.group(1)) for tensor in reader.tensors
+                           if (match := re.search(r"transformer_blocks\.(\d+)\.", tensor[0]))})
+        status = "shape validation failed" if failed else "attention projection shapes validated"
+        print(f"[LTX-2 TEST 005] {status}")
+        print(f"[LTX-2 TEST 005] {len(reader.tensors)} tensors | {block_count} blocks")
+        return {"ui": {"text": [report]}, "result": (report,)}
+
+
+
 NODE_CLASS_MAPPINGS = {
     "LTX2GGUFInspect": LTX2GGUFInspect,
     "LTX2StructureInspect": LTX2StructureInspect,
     "LTX2TensorInventory": LTX2TensorInventory,
     "LTX2ArchitectureAudit": LTX2ArchitectureAudit,
+    "LTX2ReferenceArchitecture": LTX2ReferenceArchitecture,
 }
 NODE_DISPLAY_NAME_MAPPINGS = {
     "LTX2GGUFInspect": "LTX-2 GGUF Inspect (Test 001)",
     "LTX2StructureInspect": "LTX-2 Structure Inspect (Test 002)",
     "LTX2TensorInventory": "LTX-2 Tensor Inventory (Test 003)",
     "LTX2ArchitectureAudit": "LTX-2 Architecture Audit (Test 004)",
+    "LTX2ReferenceArchitecture": "LTX-2 Reference Architecture (Test 005)",
 }
