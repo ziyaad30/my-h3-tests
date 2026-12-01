@@ -184,96 +184,8 @@ def _tensor_payload_probe_report(reader, sample_type):
         "  Q3_K/Q5_K bytes are not dequantized; this test does not validate numerical",
         "  matrix multiplication or load the full checkpoint.",
     ])
-    return "\\n".join(lines)
+    return "\n".join(lines)
 
-
-def _tensor_payload_sweep_report(reader):
-    """Read bounded prefixes from one representative tensor of each supported format."""
-    choices = (
-        ("F32 norm", "transformer_blocks.0.attn1.q_norm.weight", 0),
-        ("BF16 timestep projection", "adaln_single.emb.timestep_embedder.linear_1.weight", 30),
-        ("Q3_K attention projection", "attn1.to_q.weight", 11),
-        ("Q5_K attention projection", "attn1.to_q.weight", 13),
-    )
-    lines = [
-        f"FILE: {os.path.basename(reader.path)}",
-        "TEST 009 | four-format bounded payload sweep",
-        "SOURCE: GGUF tensor payload prefixes; maximum 32 bytes per tensor.",
-        f"DATA SECTION OFFSET: {reader.data_offset}",
-        f"FILE SIZE: {reader.file_size}",
-        "",
-    ]
-    failures = []
-    for label, suffix, wanted_type in choices:
-        candidates = [
-            item for item in reader.tensors
-            if (item[0] == suffix or item[0].endswith("." + suffix))
-            and item[2] == wanted_type
-        ]
-        if not candidates:
-            failures.append(f"{label}: no matching tensor ({suffix}, type {reader_type_name(wanted_type)})")
-            lines.append(f"[FAIL] {label}: no matching tensor")
-            continue
-        tensor = candidates[0]
-        try:
-            payload = reader.read_tensor_sample(tensor[0], max_bytes=32)
-        except Exception as exc:
-            failures.append(f"{label}: {type(exc).__name__}: {exc}")
-            lines.append(f"[FAIL] {label}: {type(exc).__name__}: {exc}")
-            continue
-
-        lines.extend([
-            f"[PASS] {label}",
-            f"  TENSOR: {payload['name']}",
-            f"  GGUF DIMENSIONS: {list(payload['dims'])}",
-            f"  QUANT TYPE: {reader_type_name(payload['ggml_type'])}",
-            f"  RELATIVE OFFSET: {payload['relative_offset']}",
-            f"  ABSOLUTE OFFSET: {payload['absolute_offset']}",
-            f"  PAYLOAD SIZE: {payload['payload_size']} bytes",
-            f"  SAMPLED BYTES: {len(payload['sample'])}",
-            f"  FIRST BYTES (hex): {payload['sample'].hex(' ')}",
-        ])
-        sample = payload["sample"]
-        if wanted_type == 0 and len(sample) >= 16:
-            values = struct.unpack("<4f", sample[:16])
-            lines.append("  FIRST F32 VALUES: " + ", ".join(f"{v:.8g}" for v in values))
-        elif wanted_type == 30 and len(sample) >= 8:
-            values = []
-            for i in range(0, 8, 2):
-                bits = struct.unpack("<H", sample[i:i + 2])[0] << 16
-                values.append(struct.unpack("<f", struct.pack("<I", bits))[0])
-            lines.append("  FIRST BF16 VALUES: " + ", ".join(f"{v:.8g}" for v in values))
-        lines.append("")
-
-    lines.extend([
-        "SWEEP RESULT: " + ("PASS (4/4 bounded reads)" if not failures else
-                            f"FAIL ({4 - len(failures)}/4 bounded reads)"),
-        "SCOPE: verifies tensor selection, payload-size calculation, file bounds, and",
-        "       bounded reads for these four formats. K-quant bytes are not dequantized;",
-        "       no full tensor allocation or matrix multiplication is performed.",
-    ])
-    if failures:
-        lines.append("FAILURES:")
-        lines.extend("  " + item for item in failures)
-    return "\\n".join(lines)
-
-
-class LTX2TensorPayloadSweep(LTX2GGUFInspect):
-    RETURN_NAMES = ("tensor_payload_sweep",)
-    FUNCTION = "probe_tensor_payloads"
-    CATEGORY = "LTX-2/Diagnostics"
-
-    def probe_tensor_payloads(self, checkpoint):
-        if checkpoint.startswith("<no .gguf"):
-            raise FileNotFoundError(
-                "No .gguf files were found in ComfyUI's diffusion-model folders."
-            )
-        reader = GGUFReader(_resolve_diffusion_gguf(checkpoint))
-        report = _tensor_payload_sweep_report(reader)
-        passed = report.count("[PASS]")
-        print(f"[LTX-2 TEST 009] bounded payload sweep: {passed}/4")
-        print(f"[LTX-2 TEST 009] data offset {reader.data_offset} | {len(reader.tensors)} tensors")
-        return {"ui": {"text": [report]}, "result": (report,)}
 
 
 class LTX2GGUFInspect:
@@ -917,6 +829,95 @@ class LTX2TensorPayloadProbe(LTX2GGUFInspect):
         print(f"[LTX-2 TEST 008] data offset {reader.data_offset} | {len(reader.tensors)} tensors")
         return {"ui": {"text": [report]}, "result": (report,)}
 
+
+
+def _tensor_payload_sweep_report(reader):
+    """Read bounded prefixes from one representative tensor of each supported format."""
+    choices = (
+        ("F32 norm", "transformer_blocks.0.attn1.q_norm.weight", 0),
+        ("BF16 timestep projection", "adaln_single.emb.timestep_embedder.linear_1.weight", 30),
+        ("Q3_K attention projection", "attn1.to_q.weight", 11),
+        ("Q5_K attention projection", "attn1.to_q.weight", 13),
+    )
+    lines = [
+        f"FILE: {os.path.basename(reader.path)}",
+        "TEST 009 | four-format bounded payload sweep",
+        "SOURCE: GGUF tensor payload prefixes; maximum 32 bytes per tensor.",
+        f"DATA SECTION OFFSET: {reader.data_offset}",
+        f"FILE SIZE: {reader.file_size}",
+        "",
+    ]
+    failures = []
+    for label, suffix, wanted_type in choices:
+        candidates = [
+            item for item in reader.tensors
+            if (item[0] == suffix or item[0].endswith("." + suffix))
+            and item[2] == wanted_type
+        ]
+        if not candidates:
+            failures.append(f"{label}: no matching tensor ({suffix}, type {reader_type_name(wanted_type)})")
+            lines.append(f"[FAIL] {label}: no matching tensor")
+            continue
+        tensor = candidates[0]
+        try:
+            payload = reader.read_tensor_sample(tensor[0], max_bytes=32)
+        except Exception as exc:
+            failures.append(f"{label}: {type(exc).__name__}: {exc}")
+            lines.append(f"[FAIL] {label}: {type(exc).__name__}: {exc}")
+            continue
+
+        lines.extend([
+            f"[PASS] {label}",
+            f"  TENSOR: {payload['name']}",
+            f"  GGUF DIMENSIONS: {list(payload['dims'])}",
+            f"  QUANT TYPE: {reader_type_name(payload['ggml_type'])}",
+            f"  RELATIVE OFFSET: {payload['relative_offset']}",
+            f"  ABSOLUTE OFFSET: {payload['absolute_offset']}",
+            f"  PAYLOAD SIZE: {payload['payload_size']} bytes",
+            f"  SAMPLED BYTES: {len(payload['sample'])}",
+            f"  FIRST BYTES (hex): {payload['sample'].hex(' ')}",
+        ])
+        sample = payload["sample"]
+        if wanted_type == 0 and len(sample) >= 16:
+            values = struct.unpack("<4f", sample[:16])
+            lines.append("  FIRST F32 VALUES: " + ", ".join(f"{v:.8g}" for v in values))
+        elif wanted_type == 30 and len(sample) >= 8:
+            values = []
+            for i in range(0, 8, 2):
+                bits = struct.unpack("<H", sample[i:i + 2])[0] << 16
+                values.append(struct.unpack("<f", struct.pack("<I", bits))[0])
+            lines.append("  FIRST BF16 VALUES: " + ", ".join(f"{v:.8g}" for v in values))
+        lines.append("")
+
+    lines.extend([
+        "SWEEP RESULT: " + ("PASS (4/4 bounded reads)" if not failures else
+                            f"FAIL ({4 - len(failures)}/4 bounded reads)"),
+        "SCOPE: verifies tensor selection, payload-size calculation, file bounds, and",
+        "       bounded reads for these four formats. K-quant bytes are not dequantized;",
+        "       no full tensor allocation or matrix multiplication is performed.",
+    ])
+    if failures:
+        lines.append("FAILURES:")
+        lines.extend("  " + item for item in failures)
+    return "\\n".join(lines)
+
+
+class LTX2TensorPayloadSweep(LTX2GGUFInspect):
+    RETURN_NAMES = ("tensor_payload_sweep",)
+    FUNCTION = "probe_tensor_payloads"
+    CATEGORY = "LTX-2/Diagnostics"
+
+    def probe_tensor_payloads(self, checkpoint):
+        if checkpoint.startswith("<no .gguf"):
+            raise FileNotFoundError(
+                "No .gguf files were found in ComfyUI's diffusion-model folders."
+            )
+        reader = GGUFReader(_resolve_diffusion_gguf(checkpoint))
+        report = _tensor_payload_sweep_report(reader)
+        passed = report.count("[PASS]")
+        print(f"[LTX-2 TEST 009] bounded payload sweep: {passed}/4")
+        print(f"[LTX-2 TEST 009] data offset {reader.data_offset} | {len(reader.tensors)} tensors")
+        return {"ui": {"text": [report]}, "result": (report,)}
 
 
 NODE_CLASS_MAPPINGS = {
