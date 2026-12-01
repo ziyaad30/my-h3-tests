@@ -16,6 +16,7 @@ from .ffn_input_reference_probe import LTX2AudioFFNInputReferenceProbe
 from .video_ffn_reference_probe import LTX2VideoFFNReferenceProbe
 from .output_probe import LTX2AVFinalOutputProbe
 from .sampler_probe import LTX2AVDistilledSampler
+from .sampler_i2v_probe import LTX2AVDistilledImageToVideoSampler
 from .duration_to_frames import LTX2DurationToFrames
 from .resolution_info import LTX2ResolutionInfo
 
@@ -106,6 +107,7 @@ NODE_CLASS_MAPPINGS={
     "LTX2VideoFFNReferenceProbe":LTX2VideoFFNReferenceProbe,
     "LTX2AVFinalOutputProbe":LTX2AVFinalOutputProbe,
     "LTX2AVDistilledSampler":LTX2AVDistilledSampler,
+    "LTX2AVDistilledImageToVideoSampler":LTX2AVDistilledImageToVideoSampler,
     "LTX2DurationToFrames":LTX2DurationToFrames,
     "LTX2ResolutionInfo":LTX2ResolutionInfo,
 }
@@ -127,6 +129,7 @@ NODE_DISPLAY_NAME_MAPPINGS={
     "LTX2VideoFFNReferenceProbe":"LTX-2 Beta: Video FFN Numerical Reference (B6.4)",
     "LTX2AVFinalOutputProbe":"LTX-2 Beta: Final AV Output + Unpatchify (B7)",
     "LTX2AVDistilledSampler":"LTX-2 Beta: Distilled AV Sampler (B8)",
+    "LTX2AVDistilledImageToVideoSampler":"LTX-2 Beta: Distilled AV Sampler (B8 I2V)",
     "LTX2DurationToFrames":"LTX-2 Beta: Duration to Frames",
     "LTX2ResolutionInfo":"LTX-2 Beta: Resolution Info",
 }
