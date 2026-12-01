@@ -119,4 +119,4 @@ Runs the local Q3_K or Q5_K decoder on bounded matrix chunks, transfers each dec
 
 Checks that Triton is installed in the ComfyUI Python environment and can compile and execute a small CUDA kernel on the active GPU. It reports the GPU name, compute capability, PyTorch version, Triton version, and exact output comparison for 4,096 values. CUDA is required; there is no CPU fallback.
 
-This is a runtime capability check only. It does not yet decode packed Q3_K/Q5_K values inside Triton, perform fused quantized matrix-vector multiplication, or run transformer inference. Run **LTX-2 Triton CUDA Capability (Test 015)** from **LTX-2/Diagnostics**.
+This is a runtime capability check only. It does not yet decode packed Q3_K/Q5_K values inside Triton, perform fused quantized matrix-vector multiplication, or run transformer inference. The test and planned fused-kernel path do not use `torch.compile`; Triton JIT is used directly. Triton remains optional for importing the custom-node package. Run **LTX-2 Triton CUDA Capability (Test 015)** from **LTX-2/Diagnostics**.
