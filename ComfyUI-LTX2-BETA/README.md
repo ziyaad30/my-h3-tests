@@ -110,3 +110,8 @@ The streamed block loop now displays ComfyUI's native progress bar, updating onc
 ## B6.1 — Audio activation tracing
 
 The B6 node now reports exact GGUF FFN tensor dimensions and audio RMS after each block's audio self-attention, text cross-attention, video-to-audio cross-attention, and FFN. The native ComfyUI progress bar remains active and advances once per completed block. No numerical operations have been changed in this update; the new report is intended to isolate the source of the audio RMS growth seen in the user's B6 trace.
+
+
+## B6.2 — FFN activation tracing
+
+The B6 forward report now includes detailed FFN activation RMS values for audio blocks 4 and 5, and video blocks 45–47. Each trace separates the residual input, normalized/AdaLN input, first projection, tanh-GELU activation, second projection, learned gate, gated update and residual output. This is instrumentation only; the transformer computation is unchanged. The ComfyUI progress bar advances once per completed block.
