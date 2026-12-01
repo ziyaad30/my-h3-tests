@@ -291,6 +291,9 @@ class GGUFBlockWeights:
             a_cross_gate_ts = torch.zeros((batch, audio_tokens, 1, AUDIO_DIM), device="cuda", dtype=torch.float32)
         else:
             v_ts, a_ts = modulation["video_timestep"], modulation["audio_timestep"]
+            if ffn_reference_capture is not None:
+                ffn_reference_capture["audio_timestep_modulation"] = a_ts.detach().cpu().numpy().copy()
+                ffn_reference_capture["audio_scale_shift_table"] = a_table.detach().cpu().numpy().copy()
             v_cross_ss_ts = modulation["video_cross_scale_shift"]
             a_cross_ss_ts = modulation["audio_cross_scale_shift"]
             v_cross_gate_ts, a_cross_gate_ts = modulation["video_cross_gate"], modulation["audio_cross_gate"]
@@ -418,6 +421,8 @@ class GGUFBlockWeights:
             stage_trace, ffn_reference_capture,
         )
         a_ff_gate = self.ada(a_table, a_ts, 5, 6)[0]
+        if ffn_reference_capture is not None:
+            ffn_reference_capture["audio_ffn_gate_actual"] = a_ff_gate.detach().cpu().numpy().copy()
         self._trace_rms(stage_trace, "audio_ffn_gate", a_ff_gate)
         self._trace_rms(stage_trace, "audio_ffn_gated_update", a_ff * a_ff_gate)
         if ffn_reference_capture is not None:
