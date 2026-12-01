@@ -133,6 +133,6 @@ Adds **LTX-2 Beta: Distilled AV Sampler (B8)**. Feed the native ComfyUI video/au
 
 **Important prediction conversion:** B7 returns the transformer's raw velocity prediction. B8 now applies the official LTX-2 X0Model conversion, `x0 = sample - sigma * velocity`, separately to video and audio before applying the official EulerDiffusionStep update. It no longer treats raw velocity as a denoised latent.
 
-The **steps** input defaults to 8. At 8, B8 uses the exact official distilled sigma schedule. Other step counts (1–50) resample the official sigma curve; those custom schedules are derived schedules, not separately published distilled presets. The sampler preserves the incoming ComfyUI latent dictionaries and their metadata. Native progress is shown for each streamed transformer pass and across the selected sampling steps.
+The **steps** input is required: the user must explicitly choose a value from 1–50; there is no built-in default or automatic fallback. At 8, B8 uses the exact official distilled sigma schedule. Other step counts resample the official sigma curve; those custom schedules are derived schedules, not separately published distilled presets. The sampler preserves the incoming ComfyUI latent dictionaries and their metadata. Native progress is shown for each streamed transformer pass and across the selected sampling steps.
 
 This is still a beta sampler: successful execution and finite tensors do not establish visual quality or full numerical equivalence. Video/audio VAE decoding and output-quality validation remain separate milestones.\n
