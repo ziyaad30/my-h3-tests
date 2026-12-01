@@ -637,12 +637,12 @@ def _fused_kquant_batched_matmul_report(reader, sample_type, batch_size=4, refer
         "COMPARISON: " + ("PASS" if passed else "FAIL"),
         "",
         "VALIDATION SCOPE:",
-        "  Triton decodes packed Q3_K/Q5_K weights and computes multiple",
-        "  input-vector projections in one batched launch, without creating",
-        "  a decoded FP32 weight matrix on the GPU. The independent reference",
-        "  uses gguf-py chunk decoding and NumPy matrix multiplication on CPU.",
-        "  This tests a batched quantized linear operation, not a transformer",
-        "  block or full model inference.",
+        ("  Triton decodes each packed Q3_K/Q5_K weight block once per token tile." if tiled else "  Triton decodes packed Q3_K/Q5_K weights for multiple input vectors."),
+        ("  The decoded 256-value block is shared across the token vectors in" if tiled else "  The operation uses one batched launch, without creating a decoded"),
+        ("  that tile, without creating a decoded FP32 weight matrix on the GPU." if tiled else "  FP32 weight matrix on the GPU."),
+        "  The independent reference uses gguf-py chunk decoding and NumPy",
+        "  matrix multiplication on CPU. This tests a linear operation, not",
+        "  a transformer block or full model inference.",
     ]
     if not passed:
         raise ValueError("\n".join(lines))
@@ -727,6 +727,6 @@ class LTX2FusedKQuantTritonTiledLinear(LTX2GGUFInspect):
             _fused_kquant_batched_matmul_report(reader, sample_type, batch_size=n, tiled=True)
             for n in (1, 4, 8, 16)
         ]
-        report = "\\n\\n".join(reports)
+        report = "\n\n".join(reports)
         print(f"[LTX-2 TEST 019] {sample_type} tiled Triton linear token sweep completed")
         return {"ui": {"text": [report]}, "result": (report,)}
