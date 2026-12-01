@@ -78,3 +78,10 @@ Run each sample type separately from **LTX-2/Diagnostics**. The first recommende
 Adds **LTX-2 Tensor Payload Sweep (Test 009)**. One node execution performs bounded 32-byte reads from representative F32, BF16, Q3_K, and Q5_K tensors. It reports each tensor's dimensions, type, relative and absolute offsets, calculated payload size, sample bytes, and decoded scalar values for F32/BF16. The report gives a combined pass/fail count. It does not dequantize K-quants, allocate full weight tensors, or run inference.
 
 Run **LTX-2 Tensor Payload Sweep (Test 009)** once from **LTX-2/Diagnostics**. This replaces the need to select and run the four Test008 sample types individually.
+
+
+## Tenth milestone: Test 010
+
+Adds **LTX-2 K-Quant Dequant Probe (Test 010)**. It reads one complete 256-value Q3_K or Q5_K block (110 or 176 encoded bytes) from a representative attention projection and decodes it to 256 FP32 values. The report includes the first 16 decoded values, min/max/mean, and finite-value count. The packed layouts and scale unpacking follow the upstream GGML Python reference implementation in `gguf-py/gguf/quants.py`.
+
+This is a single-block decoder test only. It does not yet compare against a separately executed GGML decoder, perform matrix multiplication, allocate a full tensor, or run inference. Run both sample types separately from **LTX-2/Diagnostics**.
