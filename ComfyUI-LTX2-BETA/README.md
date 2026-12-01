@@ -144,7 +144,7 @@ Adds **LTX-2 Beta: Duration to Frames**. Set duration in seconds and frame rate 
 
 ## Resolution Info utility
 
-**LTX-2 Beta: Resolution Info** accepts pixel width and height and outputs:
+**LTX-2 Beta: Resolution Info** accepts pixel width and height and outputs separate `width` and `height` INT pins for direct connection to downstream nodes, plus:
 - `resolution`: formatted dimensions.
 - `megapixels`: width × height / 1,000,000.
 - `suggested_use`: a tier based on the four reference targets.
