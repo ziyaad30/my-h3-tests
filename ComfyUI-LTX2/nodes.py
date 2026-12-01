@@ -899,7 +899,7 @@ def _tensor_payload_sweep_report(reader):
     if failures:
         lines.append("FAILURES:")
         lines.extend("  " + item for item in failures)
-    return "\\n".join(lines)
+    return "\n".join(lines)
 
 
 class LTX2TensorPayloadSweep(LTX2GGUFInspect):
