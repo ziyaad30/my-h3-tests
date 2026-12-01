@@ -262,3 +262,8 @@ Adds **LTX-2 Video RoPE Precision Check (Test 035)**. It uses the selected check
 ### Test 036 — Video RoPE Coefficient Isolation
 
 Adds **LTX-2 Video RoPE Coefficient Check (Test 036)**. Using identical GPU-produced normalized Q/K inputs, it compares CUDA and CPU position midpoints, normalized positions, angles, cosine/sine coefficients, and final rotations. It also compares CUDA FP64-trig coefficients against CPU coefficients. Output is limited to one line per token count and Q/K. CUDA required; no CPU fallback.
+
+
+### Test 037 — CUDA RoPE Angle Arithmetic Isolation
+
+Adds **LTX-2 Video RoPE Angle Arithmetic Check (Test 037)**. It compares the exact FP64 frequency grid, normalized positions, signed position factors, FP64 products, and final FP32 angles between CPU and CUDA before trigonometry. It also checks an algebraically equivalent angle expression to expose operation-order sensitivity. This diagnostic does not load projection weights or execute attention; it isolates the coefficient-generation arithmetic identified by Test 036. CUDA required; no CPU fallback.
