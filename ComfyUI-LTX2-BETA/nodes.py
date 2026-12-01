@@ -13,6 +13,7 @@ from .full_forward_probe import LTX2FullAVForwardProbe
 from .ffn_reference_probe import LTX2AudioFFNReferenceProbe
 from .ffn_adaln_reference_probe import LTX2AudioFFNAdaLNReferenceProbe
 from .ffn_input_reference_probe import LTX2AudioFFNInputReferenceProbe
+from .video_ffn_reference_probe import LTX2VideoFFNReferenceProbe
 
 class LTX2GemmaGGUFLoader:
     @classmethod
@@ -98,6 +99,7 @@ NODE_CLASS_MAPPINGS={
     "LTX2AudioFFNReferenceProbe":LTX2AudioFFNReferenceProbe,
     "LTX2AudioFFNAdaLNReferenceProbe":LTX2AudioFFNAdaLNReferenceProbe,
     "LTX2AudioFFNInputReferenceProbe":LTX2AudioFFNInputReferenceProbe,
+    "LTX2VideoFFNReferenceProbe":LTX2VideoFFNReferenceProbe,
 }
 NODE_DISPLAY_NAME_MAPPINGS={
     "LTX2GemmaGGUFLoader":"LTX-2 Beta: Gemma GGUF Loader",
@@ -114,4 +116,5 @@ NODE_DISPLAY_NAME_MAPPINGS={
     "LTX2AudioFFNReferenceProbe":"LTX-2 Beta: Audio FFN Numerical Reference (B6.1)",
     "LTX2AudioFFNAdaLNReferenceProbe":"LTX-2 Beta: Audio FFN AdaLN + Gate Reference (B6.2)",
     "LTX2AudioFFNInputReferenceProbe":"LTX-2 Beta: Audio FFN Input + Full Reference (B6.3)",
+    "LTX2VideoFFNReferenceProbe":"LTX-2 Beta: Video FFN Numerical Reference (B6.4)",
 }
