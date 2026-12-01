@@ -135,7 +135,7 @@ def run_b7(checkpoint, video_latent, audio_latent, video_context, audio_context,
             f"[LTX-2 BETA B7] 48 blocks | video={tuple(outputs['video']['samples'].shape)} "
             f"| audio={tuple(outputs['audio']['samples'].shape)} | finite=True"
         )
-        return outputs["video"], outputs["audio"], report
+    return outputs["video"], outputs["audio"], report
 
 
 class LTX2AVFinalOutputProbe:
