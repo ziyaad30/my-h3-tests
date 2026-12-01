@@ -41,6 +41,7 @@ from .video_rope_coefficient_diagnostics import LTX2VideoRoPECoefficientCheck
 from .video_rope_angle_arithmetic_diagnostics import LTX2VideoRoPEAngleArithmeticCheck
 from .video_rope_angle_cast_diagnostics import LTX2VideoRoPEAngleCastCheck
 from .video_rope_fp64_stage_diagnostics import LTX2VideoRoPEFP64StageCheck
+from .video_rope_scalar_semantics_diagnostics import LTX2VideoROPEScalarSemanticsCheck
 from .triton_kquant import (
     LTX2FusedKQuantTritonMatVec,
     LTX2FusedKQuantTritonBatchedLinear,
@@ -89,6 +90,7 @@ NODE_CLASS_MAPPINGS = {
     "LTX2VideoRoPEAngleArithmeticCheck": LTX2VideoRoPEAngleArithmeticCheck,
     "LTX2VideoRoPEAngleCastCheck": LTX2VideoRoPEAngleCastCheck,
     "LTX2VideoRoPEFP64StageCheck": LTX2VideoRoPEFP64StageCheck,
+    "LTX2VideoROPEScalarSemanticsCheck": LTX2VideoROPEScalarSemanticsCheck,
 }
 
 NODE_DISPLAY_NAME_MAPPINGS = {
@@ -131,4 +133,5 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     "LTX2VideoRoPEAngleArithmeticCheck": "LTX-2 Video RoPE Angle Arithmetic Check (Test 037)",
     "LTX2VideoRoPEAngleCastCheck": "LTX-2 Video RoPE Angle Cast Check (Test 038)",
     "LTX2VideoRoPEFP64StageCheck": "LTX-2 Video RoPE FP64 Stage Check (Test 039)",
+    "LTX2VideoROPEScalarSemanticsCheck": "LTX-2 Video RoPE Scalar Semantics Check (Test 040)",
 }
