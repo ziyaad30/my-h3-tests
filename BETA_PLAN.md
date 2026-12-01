@@ -35,10 +35,10 @@ Checkpoint inventory already completed in the diagnostic branch and supplied by 
 
 ### B4 — GGUF loader and linear backend
 B4.0 now ports the GGUF directory reader and validated Test 017 Q3_K/Q5_K packed Triton linear backend into the clean beta package. A ComfyUI probe loads a selected real checkpoint projection, keeps packed weights on CUDA without expanding the matrix, and compares a four-token projection against independent `gguf.quants` CPU dequantization. B4.0 Q3_K passed on the real distilled checkpoint (block 10 attn1.to_q, max absolute error 6.44e-6). B4.1 now pairs that regression with a Q5_K projection from block 0 and compares both against independent CPU dequantization. These remain isolated linear projections, not a transformer block.
-Gate B4.1 passed on the user's real checkpoint: block-10 Q3_K max absolute error 6.44e-6 and block-0 Q5_K max absolute error 6.68e-6. B4.2 adds bounds-checked F32/BF16 payload loading, CUDA dense linears with hardware-aware dtype selection (BF16 checkpoints execute as FP16 on Turing sm75), matching optional bias support, and a paired real-checkpoint CPU-reference probe. The user must run B4.2 before the dense dtype/bias gate is considered passed.
+Gate B4.1 passed on the user's real checkpoint: block-10 Q3_K max absolute error 6.44e-6 and block-0 Q5_K max absolute error 6.68e-6. B4.2.2 adds bounds-checked F32/BF16 payload loading, CUDA dense linears with hardware-aware dtype selection (BF16 checkpoints execute as FP16 on Turing sm75), matching optional bias support, and an automatic real-checkpoint CPU-reference probe. The probe tests each eligible dense format present in the selected checkpoint; an absent format is reported as NOT PRESENT rather than blocking the available-format test. For the user's Q3_K_S distilled checkpoint, the scan found 0 eligible F32 matrices and 24 eligible BF16 matrices (plus 2 oversized BF16 matrices). Therefore this checkpoint can validate the BF16 dense path only; no F32 execution is claimed. B4.2.2 is implemented and awaiting the user's GPU run.
 
 ### B5 — Complete AV transformer block
-Implement official ComfyUI LTXAV semantics using the exact tensor map: video/audio self-attention, both text cross-attention paths, both AV exchange paths, AdaLN/gates/residuals, both FFNs, masks and RoPE.
+Next implementation milestone after the B4.2.2 BF16 dense probe is run. Implement official ComfyUI LTXAV semantics using the exact tensor map: video/audio self-attention, both text cross-attention paths, both AV exchange paths, AdaLN/gates/residuals, both FFNs, masks and RoPE.
 Gate: exact stage order and shapes; all required weights present; stage comparisons pass.
 
 ### B6 — All 48 transformer blocks with streamed weight offload
@@ -58,5 +58,5 @@ Gate: clean install, model load, prompt encoding, generation, decode and repeat-
 2. Treat upstream ComfyUI as architectural reference; verify tensor names/dimensions against this GGUF.
 3. Synthetic activations are not real latents or generated video.
 4. Never claim local GPU tests passed without observed output.
-5. Correctness before kernel optimization. Test048 established a CUDA dense diagnostic reference for the CPU/GPU accumulation-order discrepancy.
+5. Correctness before kernel optimization. Test048 established a CUDA dense diagnostic reference for the CPU/GPU accumulation-order discrepancy; this is diagnostic evidence, not a substitute for the beta B4.2.2 BF16 payload/linear test.
 6. Keep milestones small, committed and reversible.
