@@ -33,13 +33,16 @@ def _read_dense_weight(reader, tensor_name, device):
         raise ValueError(f"{name}: decoded element count does not match dimensions")
     if kind == 30:
         tensor = torch.from_numpy(array).view(torch.bfloat16)
+        if device.type == "cuda" and torch.cuda.get_device_capability(device)[0] < 8:
+            # Turing (sm75) has no native BF16 arithmetic; stage as FP16 for execution.
+            tensor = tensor.to(dtype=torch.float16)
     else:
         tensor = torch.from_numpy(array)
     tensor = tensor.reshape(out_features, in_features).to(device=device)
     return tensor, in_features, out_features, payload["payload_size"], dtype_name
 
 
-def _read_dense_bias(reader, tensor_name, out_features, device):
+def _read_dense_bias(reader, tensor_name, out_features, device, target_dtype):
     if tensor_name is None:
         return None, None
     name, dims, kind, _ = _tensor_entry(reader, tensor_name)
@@ -52,6 +55,7 @@ def _read_dense_bias(reader, tensor_name, out_features, device):
         bias = torch.from_numpy(array).view(torch.bfloat16)
     else:
         bias = torch.from_numpy(array)
+    bias = bias.to(dtype=target_dtype)
     return bias.to(device=device), {"name": name, "dtype": dtype_name, "bytes": payload["payload_size"]}
 
 
@@ -74,7 +78,9 @@ class LTX2DenseLinear:
         weight, in_features, out_features, payload_bytes, dtype_name = _read_dense_weight(
             reader, tensor_name, torch.device(device)
         )
-        bias, bias_info = _read_dense_bias(reader, bias_name, out_features, torch.device(device))
+        bias, bias_info = _read_dense_bias(
+            reader, bias_name, out_features, torch.device(device), weight.dtype
+        )
         layer = cls(weight, tensor_name, in_features, out_features, dtype_name, bias)
         layer.payload_bytes = payload_bytes
         layer.bias_info = bias_info
