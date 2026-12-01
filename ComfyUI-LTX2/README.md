@@ -156,3 +156,11 @@ Adds **LTX-2 K-Quant Triton Kernel Benchmark (Test 020)**. It compares the Test 
 Both kernels are warmed up before timing. CUDA events measure GPU execution over 50 launches per round and five rounds per kernel; the report uses the median per-launch latency and calculates tokens per second and tiled speedup. Packed-weight upload, input construction, CPU reference decoding, and file I/O are excluded from timed regions. Measurement order alternates between kernels to reduce systematic order bias.
 
 Run Q3_K and Q5_K separately. The result is an isolated linear-kernel benchmark, not a transformer-layer or end-to-end inference benchmark. Do not infer a general speedup from one token count or one quantization format; use the per-token results.
+
+### Test 021 — Reusable Packed K-Quant Linear Layer
+
+Adds `quant_linear.py` with `LTX2KQuantLinear`, a reusable CUDA linear-projection object loaded from one Q3_K or Q5_K GGUF tensor. It reads and uploads the packed tensor once, keeps the encoded bytes resident on the GPU, and does not expand the weight matrix to FP32.
+
+The call interface accepts a CUDA FP32 activation matrix shaped `[tokens, in_features]` and an optional FP32 bias vector. It dispatches one-token and smaller calls to the Test 017 batched kernel, and calls with four or more tokens to the Test 019 tiled kernel. Bias is added after the quantized projection. The first implementation deliberately requires CUDA FP32 activations; other activation dtypes and fused bias handling are not claimed.
+
+**LTX-2 Reusable K-Quant Linear Check (Test 021)** validates GGUF loading, persistent packed-weight storage, token-count dispatch, and optional bias addition at 1, 4, 8, and 16 tokens. It compares against independent `gguf-py` chunk decoding and NumPy matrix multiplication. This is the first reusable layer interface, not yet a complete transformer projection path: normalization, attention, RoPE, residual/gating, and full model execution remain to be integrated and validated.
