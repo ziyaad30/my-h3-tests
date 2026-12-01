@@ -1,0 +1,300 @@
+"""Test 016: fused Q3_K/Q5_K decode and matrix-vector multiplication with Triton."""
+from __future__ import annotations
+
+import os
+
+from .base import LTX2GGUFInspect, _resolve_diffusion_gguf
+from .gguf_inspect import GGUFReader
+
+# Keep Triton optional at package-import time. JIT kernels must be module globals.
+try:
+    import triton as _triton
+    import triton.language as _tl
+
+    @_triton.jit
+    def _ltx2_fused_kquant_matvec(
+        weights_ptr,
+        vector_ptr,
+        output_ptr,
+        columns: _tl.constexpr,
+        blocks_per_row: _tl.constexpr,
+        quant_kind: _tl.constexpr,
+        block_bytes: _tl.constexpr,
+        TILE: _tl.constexpr,
+    ):
+        row = _tl.program_id(0)
+        col = _tl.arange(0, TILE)
+        block_index = col // 256
+        in_block = col % 256
+        row_base = row * blocks_per_row * block_bytes
+        block_base = row_base + block_index * block_bytes
+
+        if quant_kind == 11:  # Q3_K
+            group = in_block // 16
+            lane = in_block % 16
+
+            ql_byte = _tl.load(
+                weights_ptr + block_base + 32 + (group % 8) * 32 + lane
+            ).to(_tl.int32)
+            ql = (ql_byte >> ((group // 8) * 2)) & 3
+
+            hmask_byte = _tl.load(
+                weights_ptr + block_base + lane + (group % 2) * 16
+            ).to(_tl.int32)
+            qh = ((hmask_byte >> (group // 2)) & 1) ^ 1
+
+            low_byte = _tl.load(
+                weights_ptr + block_base + 96 + (group % 8)
+            ).to(_tl.int32)
+            high_byte = _tl.load(
+                weights_ptr + block_base + 104 + (group % 4)
+            ).to(_tl.int32)
+            low_scale = (low_byte >> ((group // 8) * 4)) & 15
+            high_scale = (high_byte >> ((group // 4) * 2)) & 3
+            scale = (low_scale | (high_scale << 4)) - 32
+
+            d_lo = _tl.load(weights_ptr + block_base + 108).to(_tl.int32)
+            d_hi = _tl.load(weights_ptr + block_base + 109).to(_tl.int32)
+            d_bits = d_lo | (d_hi << 8)
+            d = d_bits.to(_tl.float16, bitcast=True).to(_tl.float32)
+            decoded = d * scale.to(_tl.float32) * (ql - (qh << 2)).to(_tl.float32)
+
+        else:  # Q5_K
+            group = in_block // 32
+            lane = in_block % 32
+
+            ql_byte = _tl.load(
+                weights_ptr + block_base + 48 + (group // 2) * 32 + lane
+            ).to(_tl.int32)
+            ql = (ql_byte >> ((group % 2) * 4)) & 15
+
+            qh_byte = _tl.load(
+                weights_ptr + block_base + 16 + group * 32 + lane
+            ).to(_tl.int32)
+            qh = (qh_byte >> group) & 1
+            q = ql | (qh << 4)
+
+            dscale_byte = _tl.load(
+                weights_ptr + block_base + 4 + (group % 4)
+            ).to(_tl.int32)
+            mscale_byte = _tl.load(
+                weights_ptr + block_base + 8 + (group % 4)
+            ).to(_tl.int32)
+            mixed_byte = _tl.load(
+                weights_ptr + block_base + 12 + (group % 4)
+            ).to(_tl.int32)
+            direct_scale = dscale_byte & 63
+            direct_min = mscale_byte & 63
+            packed_scale = (mixed_byte & 15) | ((dscale_byte >> 2) & 48)
+            packed_min = (mixed_byte >> 4) | ((mscale_byte >> 2) & 48)
+            scale = _tl.where(group < 4, direct_scale, packed_scale)
+            minimum = _tl.where(group < 4, direct_min, packed_min)
+
+            d0_lo = _tl.load(weights_ptr + block_base).to(_tl.int32)
+            d0_hi = _tl.load(weights_ptr + block_base + 1).to(_tl.int32)
+            dm_lo = _tl.load(weights_ptr + block_base + 2).to(_tl.int32)
+            dm_hi = _tl.load(weights_ptr + block_base + 3).to(_tl.int32)
+            d_bits = d0_lo | (d0_hi << 8)
+            dm_bits = dm_lo | (dm_hi << 8)
+            d = d_bits.to(_tl.float16, bitcast=True).to(_tl.float32)
+            dmin = dm_bits.to(_tl.float16, bitcast=True).to(_tl.float32)
+            decoded = d * scale.to(_tl.float32) * q.to(_tl.float32) - dmin * minimum.to(_tl.float32)
+
+        x = _tl.load(vector_ptr + col)
+        product = decoded * x
+        result = _tl.sum(product, axis=0)
+        _tl.store(output_ptr + row, result)
+
+
+    _LTX2_FUSED_KQUANT_KERNEL = _ltx2_fused_kquant_matvec
+except Exception:
+    _LTX2_FUSED_KQUANT_KERNEL = None
+
+
+def _fused_kquant_matvec_report(reader, sample_type, reference_chunk_blocks=4096):
+    """Compare a fused Triton K-quant matvec with independent gguf-py CPU results."""
+    import numpy as np
+
+    try:
+        import torch
+    except Exception as exc:
+        raise RuntimeError(
+            "Test 016 requires PyTorch: "
+            f"{type(exc).__name__}: {exc}"
+        ) from exc
+    if not torch.cuda.is_available():
+        raise RuntimeError("Test 016 requires CUDA; CPU fallback is disabled.")
+    if _LTX2_FUSED_KQUANT_KERNEL is None:
+        raise RuntimeError(
+            "Test 016 could not define its Triton JIT kernel. "
+            "Check that Triton imports successfully in this ComfyUI environment."
+        )
+
+    try:
+        from gguf.quants import Q3_K, Q5_K
+    except Exception as exc:
+        raise RuntimeError(
+            "Test 016 requires the independent gguf-py package (gguf.quants): "
+            f"{type(exc).__name__}: {exc}"
+        ) from exc
+
+    choices = {
+        "Q3_K": (11, 110, Q3_K),
+        "Q5_K": (13, 176, Q5_K),
+    }
+    quant_kind, block_bytes, reference_decoder = choices[sample_type]
+    suffix = "attn1.to_q.weight"
+    candidates = [
+        item for item in reader.tensors
+        if (item[0] == suffix or item[0].endswith("." + suffix))
+        and item[2] == quant_kind
+    ]
+    if not candidates:
+        raise ValueError(f"No {sample_type} tensor found matching {suffix}")
+
+    name, dims, ggml_type, relative_offset = candidates[0]
+    if len(dims) != 2:
+        raise ValueError(f"Expected a 2D projection matrix, got dimensions {list(dims)}")
+
+    # GGUF file order is [input_features, output_features].
+    columns, rows = int(dims[0]), int(dims[1])
+    if columns <= 0 or columns & (columns - 1):
+        raise ValueError(
+            f"Test 016 currently requires a power-of-two input width; got {columns}"
+        )
+    if columns % 256:
+        raise ValueError(f"Input width {columns} is not divisible by 256")
+
+    blocks_per_row = columns // 256
+    total_blocks = rows * blocks_per_row
+    payload_size = reader.tensor_nbytes(dims, ggml_type)
+    absolute_offset = reader.data_offset + int(relative_offset)
+    if absolute_offset < reader.data_offset or absolute_offset + payload_size > reader.file_size:
+        raise ValueError(f"Tensor payload range is outside the GGUF file: {name}")
+    if payload_size != total_blocks * block_bytes:
+        raise ValueError(
+            f"Payload size mismatch: {payload_size} != {total_blocks} * {block_bytes}"
+        )
+    if reference_chunk_blocks < blocks_per_row or reference_chunk_blocks % blocks_per_row:
+        raise ValueError("Reference chunk size must contain complete matrix rows")
+
+    # The encoded matrix is small (one 4096 x 4096 K-quant projection), so transfer
+    # only its packed bytes. No decoded FP32 matrix is created on the GPU.
+    with open(reader.path, "rb") as f:
+        f.seek(absolute_offset)
+        encoded = f.read(payload_size)
+    if len(encoded) != payload_size:
+        raise ValueError(
+            f"Short tensor read: expected {payload_size} bytes, got {len(encoded)}"
+        )
+
+    device = torch.device("cuda")
+    gpu_name = torch.cuda.get_device_name(device)
+    capability = torch.cuda.get_device_capability(device)
+    packed_gpu = torch.from_numpy(
+        np.frombuffer(encoded, dtype=np.uint8).copy()
+    ).to(device=device)
+    indices = np.arange(columns, dtype=np.float32)
+    input_vector = np.sin(indices * np.float32(0.013)) + np.cos(
+        indices * np.float32(0.007)
+    )
+    vector_gpu = torch.from_numpy(input_vector.copy()).to(device=device)
+    output_gpu = torch.empty(rows, device=device, dtype=torch.float32)
+
+    _LTX2_FUSED_KQUANT_KERNEL[(rows,)](
+        packed_gpu,
+        vector_gpu,
+        output_gpu,
+        columns,
+        blocks_per_row,
+        quant_kind,
+        block_bytes,
+        columns,
+        num_warps=8,
+    )
+    torch.cuda.synchronize(device)
+    fused_output = output_gpu.cpu().numpy()
+
+    # Independent reference: gguf-py decodes each encoded chunk; NumPy computes
+    # the reference matvec. The reference never uses the local Triton decoder.
+    reference_output = np.empty(rows, dtype=np.float32)
+    with open(reader.path, "rb") as f:
+        for first_block in range(0, total_blocks, reference_chunk_blocks):
+            count = min(reference_chunk_blocks, total_blocks - first_block)
+            if count % blocks_per_row:
+                raise ValueError("Final reference chunk is not row-aligned")
+            f.seek(absolute_offset + first_block * block_bytes)
+            chunk = f.read(count * block_bytes)
+            if len(chunk) != count * block_bytes:
+                raise ValueError(
+                    f"Short reference read at block {first_block}: "
+                    f"expected {count * block_bytes}, got {len(chunk)}"
+                )
+            raw = np.frombuffer(chunk, dtype=np.uint8).reshape(count, block_bytes)
+            decoded = reference_decoder.dequantize_blocks(raw).reshape(
+                -1, columns
+            ).astype(np.float32, copy=False)
+            chunk_output = decoded @ input_vector
+            first_row = first_block // blocks_per_row
+            reference_output[first_row:first_row + decoded.shape[0]] = chunk_output
+
+    if not np.isfinite(fused_output).all() or not np.isfinite(reference_output).all():
+        raise ValueError("Fused or reference output contains NaN or infinity")
+    delta = np.abs(fused_output - reference_output)
+    max_abs = float(delta.max())
+    mismatch_count = int(np.count_nonzero(fused_output != reference_output))
+    passed = bool(np.allclose(fused_output, reference_output, rtol=1e-4, atol=1e-4))
+
+    lines = [
+        f"FILE: {os.path.basename(reader.path)}",
+        "TEST 016 | fused Triton packed K-quant matrix-vector comparison",
+        f"QUANTIZATION: {sample_type}",
+        f"CUDA DEVICE: {gpu_name}",
+        f"COMPUTE CAPABILITY: {capability[0]}.{capability[1]}",
+        f"PYTORCH VERSION: {torch.__version__}",
+        f"TRITON VERSION: {_triton.__version__}",
+        f"TENSOR: {name}",
+        f"GGUF DIMENSIONS: {list(dims)}",
+        f"LOGICAL MATRIX: {rows} output rows x {columns} input columns",
+        f"QUANTIZATION BLOCKS: {total_blocks}",
+        f"PACKED WEIGHTS TRANSFERRED: {payload_size} bytes",
+        "DECODED FP32 MATRIX ALLOCATED ON GPU: NO",
+        f"OUTPUT VALUES: {rows}",
+        f"MAX ABSOLUTE OUTPUT DIFFERENCE: {max_abs:.9g}",
+        f"NON-IDENTICAL OUTPUT VALUES: {mismatch_count}/{rows}",
+        "COMPARISON TOLERANCE: rtol=1e-4, atol=1e-4",
+        "COMPARISON: " + ("PASS" if passed else "FAIL"),
+        "",
+        "VALIDATION SCOPE:",
+        "  Triton reads packed K-quant bytes on the GPU, decodes each row's",
+        "  quantization blocks, and accumulates the matrix-vector product without",
+        "  materializing a decoded FP32 weight matrix on the GPU.",
+        "  The reference independently decodes bounded chunks with gguf-py and",
+        "  computes the matvec with NumPy on the CPU. This does not test a full",
+        "  transformer block or model inference.",
+    ]
+    if not passed:
+        raise ValueError("\n".join(lines))
+    return "\n".join(lines)
+
+
+class LTX2FusedKQuantTritonMatVec(LTX2GGUFInspect):
+    RETURN_NAMES = ("fused_kquant_triton_matvec",)
+    FUNCTION = "compare_fused_kquant_triton_matvec"
+    CATEGORY = "LTX-2/Diagnostics"
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        base = super().INPUT_TYPES()
+        base["required"]["sample_type"] = (["Q3_K", "Q5_K"],)
+        return base
+
+    def compare_fused_kquant_triton_matvec(self, checkpoint, sample_type):
+        if checkpoint.startswith("<no .gguf"):
+            raise FileNotFoundError(
+                "No .gguf files were found in ComfyUI's diffusion-model folders."
+            )
+        reader = GGUFReader(_resolve_diffusion_gguf(checkpoint))
+        report = _fused_kquant_matvec_report(reader, sample_type)
+        print(f"[LTX-2 TEST 016] {sample_type} fused Triton K-quant matvec completed")
+        return {"ui": {"text": [report]}, "result": (report,)}
