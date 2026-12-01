@@ -632,7 +632,7 @@ def _real_qk_rope_report(reader, sample_type):
     decoder_map = {"Q3_K": (11, Q3_K), "Q5_K": (13, Q5_K)}
     if sample_type not in decoder_map:
         raise ValueError(f"Unsupported quantization type: {sample_type}")
-    _, decoder = decoder_map[sample_type]
+    _, q_decoder_expected = decoder_map[sample_type]
     block_id = 10 if sample_type == "Q3_K" else 0
     prefix = f"transformer_blocks.{block_id}.attn1"
 
@@ -649,6 +649,12 @@ def _real_qk_rope_report(reader, sample_type):
         k_layer.in_features, k_layer.out_features
     ):
         raise ValueError("Q and K projection dimensions do not match.")
+    if q_layer.quant_type != sample_type:
+        raise ValueError(
+            f"Selected {sample_type} block {block_id}, but Q weight is {q_layer.quant_type}."
+        )
+    q_decoder = q_decoder_expected
+    k_decoder = decoder_map[k_layer.quant_type][1]
 
     q_bias, q_bias_type = _read_gguf_float_vector(reader, q_bias_name)
     q_norm, q_norm_type = _read_gguf_float_vector(reader, q_norm_name)
@@ -679,10 +685,10 @@ def _real_qk_rope_report(reader, sample_type):
         "TEST 023 | real Q/K projections + checkpoint RMSNorm + LTX-2 video RoPE",
         f"QUANTIZATION: {sample_type}",
         f"BLOCK: {block_id}",
-        f"Q WEIGHT: {q_weight_name} | {list(q_layer.gguf_dimensions)}",
+        f"Q WEIGHT: {q_weight_name} | {q_layer.quant_type} | {list(q_layer.gguf_dimensions)}",
         f"Q BIAS: {q_bias_name} | {q_bias_type} | {list(q_bias.shape)}",
         f"Q NORM: {q_norm_name} | {q_norm_type} | {list(q_norm.shape)}",
-        f"K WEIGHT: {k_weight_name} | {list(k_layer.gguf_dimensions)}",
+        f"K WEIGHT: {k_weight_name} | {k_layer.quant_type} | {list(k_layer.gguf_dimensions)}",
         f"K BIAS: {k_bias_name} | {k_bias_type} | {list(k_bias.shape)}",
         f"K NORM: {k_norm_name} | {k_norm_type} | {list(k_norm.shape)}",
         "HEAD CONFIG: 32 x 128",
@@ -727,10 +733,10 @@ def _real_qk_rope_report(reader, sample_type):
         ).cpu().numpy()
 
         q_projected_cpu = _ltx2_numpy_checkpoint_projection(
-            reader, q_weight_name, q_layer, decoder, input_cpu, q_bias
+            reader, q_weight_name, q_layer, q_decoder, input_cpu, q_bias
         )
         k_projected_cpu = _ltx2_numpy_checkpoint_projection(
-            reader, k_weight_name, k_layer, decoder, input_cpu, k_bias
+            reader, k_weight_name, k_layer, k_decoder, input_cpu, k_bias
         )
         q_normed_cpu = _ltx2_rms_norm_numpy(q_projected_cpu, q_norm)
         k_normed_cpu = _ltx2_rms_norm_numpy(k_projected_cpu, k_norm)
