@@ -285,3 +285,10 @@ Adds **LTX-2 Video RoPE Scalar Semantics Check (Test 040)**. It reproduces the p
 ### Test 041 — CUDA RoPE Reciprocal-Division Reproduction
 
 Adds **LTX-2 Video RoPE Reciprocal Semantics Check (Test 041)**. It compares CPU FP64 true division, CPU FP64 reciprocal multiplication, actual CUDA FP64 tensor/Python-scalar division, and CUDA tensor/tensor division. It then compares the resulting FP64 RoPE angles and final FP32 angles. The purpose is to verify whether the documented PyTorch CUDA scalar-divisor reciprocal optimization reproduces the discrepancy seen in Tests 035–040. Uses synthetic positions and the reference frequency grid; it does not read production patchifier positions or checkpoint-specific RoPE metadata. CUDA required; no CPU fallback.
+
+
+### Test 042 — Real Q/K + CUDA-Matched RoPE Reference
+
+Test 042 reruns the real distilled-checkpoint Q/K projection, checkpoint Q/K RMSNorm, and split 3-axis video RoPE comparison for Q3_K or Q5_K. It corrects the independent NumPy RoPE reference to reproduce the CUDA Python-scalar division semantics established by Test 041: normalized positions are multiplied by the host-computed reciprocal of each axis maximum. The CUDA production helper is unchanged.
+
+The test still uses synthetic temporal/height/width position ranges, not positions emitted by the production LTX-2 patchifier. A passing result removes the CPU/CUDA division-semantic mismatch from this Q/K RoPE comparison; it does not validate production patchifier positions or a complete transformer block.
