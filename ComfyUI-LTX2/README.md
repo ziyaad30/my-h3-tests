@@ -108,3 +108,8 @@ The report includes the number of quantization blocks and values compared, finit
 
 Runs a deterministic matrix-vector product using the local Q3_K or Q5_K decoder in row-aligned chunks, then compares the output against a matrix-vector product using the complete matrix independently dequantized by `gguf-py`. The reference path temporarily holds the decoded reference matrix in memory; the local path streams decoded rows. This is a CPU/NumPy validation, not a custom GPU kernel or transformer execution test.
 
+
+### Test 014 — K-Quant CUDA Matrix-Vector Comparison
+
+Runs the local Q3_K or Q5_K decoder on bounded matrix chunks, transfers each decoded chunk to CUDA, and performs the matrix-vector product with PyTorch on the GPU. Each corresponding chunk is independently decoded by `gguf-py` and multiplied on CPU with NumPy. The output vectors are compared with `rtol=1e-4` and `atol=1e-4`. CUDA is required; there is no CPU fallback. This validates staged CUDA matrix-vector execution, not a fused quantized CUDA kernel or transformer inference.
+
