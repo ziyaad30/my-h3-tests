@@ -16,6 +16,7 @@ from .ffn_input_reference_probe import LTX2AudioFFNInputReferenceProbe
 from .video_ffn_reference_probe import LTX2VideoFFNReferenceProbe
 from .output_probe import LTX2AVFinalOutputProbe
 from .sampler_probe import LTX2AVDistilledSampler
+from .duration_to_frames import LTX2DurationToFrames
 
 class LTX2GemmaGGUFLoader:
     @classmethod
@@ -104,6 +105,7 @@ NODE_CLASS_MAPPINGS={
     "LTX2VideoFFNReferenceProbe":LTX2VideoFFNReferenceProbe,
     "LTX2AVFinalOutputProbe":LTX2AVFinalOutputProbe,
     "LTX2AVDistilledSampler":LTX2AVDistilledSampler,
+    "LTX2DurationToFrames":LTX2DurationToFrames,
 }
 NODE_DISPLAY_NAME_MAPPINGS={
     "LTX2GemmaGGUFLoader":"LTX-2 Beta: Gemma GGUF Loader",
@@ -123,4 +125,5 @@ NODE_DISPLAY_NAME_MAPPINGS={
     "LTX2VideoFFNReferenceProbe":"LTX-2 Beta: Video FFN Numerical Reference (B6.4)",
     "LTX2AVFinalOutputProbe":"LTX-2 Beta: Final AV Output + Unpatchify (B7)",
     "LTX2AVDistilledSampler":"LTX-2 Beta: Distilled AV Sampler (B8)",
+    "LTX2DurationToFrames":"LTX-2 Beta: Duration to Frames",
 }
