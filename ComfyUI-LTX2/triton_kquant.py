@@ -539,8 +539,8 @@ def _fused_kquant_batched_matmul_report(reader, sample_type, batch_size=4, refer
         "  block or full model inference.",
     ]
     if not passed:
-        raise ValueError("\\n".join(lines))
-    return "\\n".join(lines)
+        raise ValueError("\n".join(lines))
+    return "\n".join(lines)
 
 
 class LTX2FusedKQuantTritonBatchedLinear(LTX2GGUFInspect):
