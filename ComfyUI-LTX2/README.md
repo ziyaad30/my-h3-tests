@@ -271,3 +271,7 @@ Adds **LTX-2 Video RoPE Angle Arithmetic Check (Test 037)**. It compares the exa
 ### Test 038 — CUDA RoPE Angle Cast Isolation
 
 Adds **LTX-2 Video RoPE Angle Cast Check (Test 038)**. It forms identical FP64 angle-product tensors, then compares CUDA FP64-to-FP32 conversion, CPU PyTorch conversion, and NumPy conversion. It reports bitwise mismatch counts and the largest differing element so a cast/conversion discrepancy can be distinguished from differences in the FP64 product. Uses the same synthetic position grid as Tests 036–037 and does not validate the distilled checkpoint's RoPE configuration. CUDA required; no CPU fallback.
+
+### Test 039 — CPU/CUDA FP64 RoPE Arithmetic Stage Isolation
+
+Adds **LTX-2 Video RoPE FP64 Stage Check (Test 039)**. It mirrors the production FP64 position-to-angle operations on CPU and CUDA and compares midpoint, division, multiply-by-two, subtract-one, and frequency-product stages separately. It also compares final FP32 angles and reports the largest differing FP64 product with its distance to adjacent FP32 rounding midpoints. This uses the same synthetic position grid as Tests 036–038; it does not validate the distilled checkpoint's RoPE configuration. CUDA required; no CPU fallback.
