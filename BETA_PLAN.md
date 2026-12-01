@@ -15,7 +15,7 @@ Target: ltx-2-19b-distilled-Q3_K_S.gguf.
 | 023–032 | Video projections, norms, RoPE, attention, FFN, AdaLN and video block | Implemented diagnostics |
 | 034–045 | RoPE precision and explicit-grid video block | Implemented diagnostics |
 | 046–048 | Long-sequence video block and CUDA dense reference | Implemented diagnostics |
-| 049 | AV tensor manifest | Added; local GGUF output still needs review |
+| 049 | AV tensor manifest | Implemented in diagnostics; reuse existing checkpoint inventory, no repeat run |
 
 Diagnostic implementation does not equal full-model validation.
 
@@ -31,7 +31,7 @@ Implemented and user-tested on GTX 1650: official ComfyUI Embeddings1DConnector 
 Implemented and user-tested: concatenate video and audio contexts on the last dimension and package the result as standard [[context, {"attention_mask": mask}]] CONDITIONING. The user's run produced finite CPU float32 context [1,1024,7680] and boolean mask [1,1024]. Upstream ComfyUI LTXAV source inspection confirms that extra_conds consumes attention_mask metadata, preprocess_text_embeds preserves an already-processed combined-width context, and _prepare_context splits video/audio channels while forwarding the mask. Gate still open: execute the actual target model forward path and confirm runtime acceptance.
 
 ### B3 — Clean package and checkpoint config
-B3.0 implemented: a production-branch, header-only GGUF manifest node reports actual architecture metadata, tensor inventory, quantization counts, transformer-block coverage, module presence and selected tensor names/shapes without reading payloads or allocating weights. Run it against the target distilled Q3_K_S GGUF and use its exact output to define the subsequent tensor-name/shape validator. Import checks and exact per-tensor schema validation remain open.
+Checkpoint inventory already completed in the diagnostic branch and supplied by the user: GGUF v3, ltxv architecture, 3,510 tensors, 48 contiguous transformer blocks, all eight AV attention/FFN module families in every block, and Q3_K/Q5_K/F32/BF16 distribution. Test 049 provides the exact per-block tensor paths and shape/quantization details. Do not repeat header or block-manifest tests. Remaining work is to turn the existing inventory into a strict production loader schema and verify package imports.
 
 ### B4 — GGUF loader and linear backend
 Reuse proven reader/kernels only after source inspection. Support actual tensor types, bias handling and CUDA execution; no silent CPU fallback.
