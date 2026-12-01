@@ -292,3 +292,10 @@ Adds **LTX-2 Video RoPE Reciprocal Semantics Check (Test 041)**. It compares CPU
 Test 042 reruns the real distilled-checkpoint Q/K projection, checkpoint Q/K RMSNorm, and split 3-axis video RoPE comparison for Q3_K or Q5_K. It corrects the independent NumPy RoPE reference to reproduce the CUDA Python-scalar division semantics established by Test 041: normalized positions are multiplied by the host-computed reciprocal of each axis maximum. The CUDA production helper is unchanged.
 
 The test still uses synthetic temporal/height/width position ranges, not positions emitted by the production LTX-2 patchifier. A passing result removes the CPU/CUDA division-semantic mismatch from this Q/K RoPE comparison; it does not validate production patchifier positions or a complete transformer block.
+
+
+### Test 043 — Actual Latent Video Patchifier Positions
+
+Test 043 accepts a real ComfyUI `LATENT` input and builds the LTX-2 video position tensor from its actual `[B,C,F,H,W]` dimensions. It follows the upstream video patchifier's frame-height-width meshgrid ordering, patch bounds, VAE scale factors, causal temporal correction, and FPS normalization. The node reports selected [start,end) position bounds and checks them against an independent scalar coordinate calculation.
+
+Defaults follow the upstream LTX-2 configuration: patch size 1, VAE scale factors (8,32,32), causal fix enabled, and 24 FPS. Change these inputs when the actual workflow/model uses different values. The node validates position construction for the supplied latent shape; it does not infer the GGUF's embedded transformer configuration or execute RoPE.
