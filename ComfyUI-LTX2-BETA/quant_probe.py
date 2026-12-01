@@ -5,7 +5,7 @@ import numpy as np
 import torch
 import folder_paths
 from gguf.quants import Q3_K,Q5_K
-from .gguf_reader import GGUFReader
+from .gguf_reader import GGUFReader,GGML_TYPES
 from .quant_linear import LTX2PackedKQuantLinear
 
 def _gguf_choices():
@@ -16,7 +16,7 @@ def _gguf_choices():
                 dirs[:]=[d for d in dirs if not d.startswith(".")]
                 for f in files:
                     if f.lower().endswith(".gguf"):
-                        found.add(os.path.relpath(os.path.join(current,f),root).replace("\\\\","/"))
+                        found.add(os.path.relpath(os.path.join(current,f),root).replace("\\","/"))
     return sorted(found,key=str.casefold)
 
 def _resolve(name):
@@ -40,7 +40,7 @@ class LTX2KQuantProjectionProbe:
         entry=next((x for x in reader.tensors if x[0]==name),None)
         if entry is None: raise KeyError(f"Checkpoint tensor missing: {name}")
         _,dims,kind,_=entry; qname={11:"Q3_K",13:"Q5_K"}.get(kind)
-        if qname is None: raise ValueError(f"{name} is {reader.type_name(kind)}, not Q3_K/Q5_K; this probe validates packed K-quant only")
+        if qname is None: raise ValueError(f"{name} is {GGML_TYPES.get(kind,f"GGML_TYPE_{kind}")}, not Q3_K/Q5_K; this probe validates packed K-quant only")
         layer=LTX2PackedKQuantLinear.from_gguf(reader,name)
         rows,cols=layer.out_features,layer.in_features; tokens=4
         idx=np.arange(cols,dtype=np.float32)
