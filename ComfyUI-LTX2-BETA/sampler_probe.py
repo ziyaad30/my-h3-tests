@@ -163,7 +163,7 @@ class LTX2AVDistilledSampler:
             "audio_context": ("LTX2_AUDIO_CONTEXT",),
             "attention_mask": ("LTX2_ATTENTION_MASK",),
             "seed": ("INT", {"default": 42, "min": 0, "max": 0xFFFFFFFFFFFFFFFF}),
-            "steps": ("INT", {"default": 8, "min": 1, "max": 50}),
+            "steps": ("INT", {"min": 1, "max": 50}),
             "frame_rate": ("FLOAT", {"default": 24.0, "min": 1.0, "max": 120.0, "step": 0.1}),
             "causal_temporal_positioning": ("BOOLEAN", {"default": False}),
         }}
