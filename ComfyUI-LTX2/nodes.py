@@ -187,34 +187,6 @@ def _tensor_payload_probe_report(reader, sample_type):
     return "\\n".join(lines)
 
 
-class LTX2TensorPayloadProbe(LTX2GGUFInspect):
-    RETURN_NAMES = ("tensor_payload_probe",)
-    FUNCTION = "probe_tensor_payload"
-    CATEGORY = "LTX-2/Diagnostics"
-
-    @classmethod
-    def INPUT_TYPES(cls):
-        base = super().INPUT_TYPES()
-        base["required"]["sample_type"] = ([
-            "F32 norm",
-            "BF16 timestep projection",
-            "Q3_K attention projection",
-            "Q5_K attention projection",
-        ],)
-        return base
-
-    def probe_tensor_payload(self, checkpoint, sample_type):
-        if checkpoint.startswith("<no .gguf"):
-            raise FileNotFoundError(
-                "No .gguf files were found in ComfyUI's diffusion-model folders."
-            )
-        reader = GGUFReader(_resolve_diffusion_gguf(checkpoint))
-        report = _tensor_payload_probe_report(reader, sample_type)
-        print(f"[LTX-2 TEST 008] {sample_type} payload sample read")
-        print(f"[LTX-2 TEST 008] data offset {reader.data_offset} | {len(reader.tensors)} tensors")
-        return {"ui": {"text": [report]}, "result": (report,)}
-
-
 class LTX2GGUFInspect:
     @classmethod
     def INPUT_TYPES(cls):
@@ -827,6 +799,35 @@ class LTX2CheckpointParameterAudit(LTX2GGUFInspect):
         print("[LTX-2 TEST 007] checkpoint parameter audit completed")
         print(f"[LTX-2 TEST 007] {len(reader.tensors)} tensors | {block_count} blocks")
         return {"ui": {"text": [report]}, "result": (report,)}
+
+
+class LTX2TensorPayloadProbe(LTX2GGUFInspect):
+    RETURN_NAMES = ("tensor_payload_probe",)
+    FUNCTION = "probe_tensor_payload"
+    CATEGORY = "LTX-2/Diagnostics"
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        base = super().INPUT_TYPES()
+        base["required"]["sample_type"] = ([
+            "F32 norm",
+            "BF16 timestep projection",
+            "Q3_K attention projection",
+            "Q5_K attention projection",
+        ],)
+        return base
+
+    def probe_tensor_payload(self, checkpoint, sample_type):
+        if checkpoint.startswith("<no .gguf"):
+            raise FileNotFoundError(
+                "No .gguf files were found in ComfyUI's diffusion-model folders."
+            )
+        reader = GGUFReader(_resolve_diffusion_gguf(checkpoint))
+        report = _tensor_payload_probe_report(reader, sample_type)
+        print(f"[LTX-2 TEST 008] {sample_type} payload sample read")
+        print(f"[LTX-2 TEST 008] data offset {reader.data_offset} | {len(reader.tensors)} tensors")
+        return {"ui": {"text": [report]}, "result": (report,)}
+
 
 
 NODE_CLASS_MAPPINGS = {
