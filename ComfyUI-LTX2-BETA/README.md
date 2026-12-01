@@ -127,6 +127,12 @@ A focused CPU-vs-CUDA comparison for block 4's audio FFN. The node streams block
 Adds **LTX-2 Beta: Final AV Output + Unpatchify (B7)**. It streams all 48 transformer blocks, applies the checkpoint video/audio output timestep embeddings and learned scale-shift tables, runs `proj_out` and `audio_proj_out`, then uses ComfyUI's video and audio patchifiers to reconstruct latent-shaped velocity tensors. The node exposes separate video/audio `LATENT` outputs and displays native progress during block execution and output reconstruction. This is not yet a sampler or decoded video.
 
 
-## B8 — Distilled 8-step AV sampler
+## B8 — Distilled AV sampler
 
-Adds **LTX-2 Beta: Distilled 8-Step AV Sampler (B8)**. Feed video/audio LATENT templates (their samples define the output dimensions), AV text connector outputs, and the distilled GGUF. The node creates deterministic seeded Gaussian noise, runs the complete 48-block model at each official fixed distilled sigma value, and applies the LTX-2 Euler diffusion update to both streams. Model outputs are treated as denoised predictions (x0), matching the official LTX-2 SimpleDenoiser + EulerDiffusionStep path. The sampler is fixed at eight steps with no CFG for this distilled checkpoint. Native progress is shown during each streamed transformer pass and across the eight sampling steps. This produces final video/audio latents; VAE decode is next.
+Adds **LTX-2 Beta: Distilled AV Sampler (B8)**. Feed the native ComfyUI video/audio LATENT outputs, AV text connector outputs, and the distilled GGUF. The node creates deterministic seeded Gaussian noise and streams all 48 transformer blocks for each selected sigma step.
+
+**Important prediction conversion:** B7 returns the transformer's raw velocity prediction. B8 now applies the official LTX-2 X0Model conversion, `x0 = sample - sigma * velocity`, separately to video and audio before applying the official EulerDiffusionStep update. It no longer treats raw velocity as a denoised latent.
+
+The **steps** input defaults to 8. At 8, B8 uses the exact official distilled sigma schedule. Other step counts (1–50) resample the official sigma curve; those custom schedules are derived schedules, not separately published distilled presets. The sampler preserves the incoming ComfyUI latent dictionaries and their metadata. Native progress is shown for each streamed transformer pass and across the selected sampling steps.
+
+This is still a beta sampler: successful execution and finite tensors do not establish visual quality or full numerical equivalence. Video/audio VAE decoding and output-quality validation remain separate milestones.\n
