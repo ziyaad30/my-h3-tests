@@ -140,3 +140,19 @@ This is still a beta sampler: successful execution and finite tensors do not est
 ## Duration to frames utility
 
 Adds **LTX-2 Beta: Duration to Frames**. Set duration in seconds and frame rate (FPS). The node outputs a frame count for both native latent inputs: connect **frames** to `EmptyLTXVLatentVideo.length` and `LTXVEmptyLatentAudio.frames_number`; connect **frame_rate** to the audio node's `frame_rate`. It rounds to the nearest valid LTX frame count (8n+1) and reports the resulting exact duration as `actual_seconds`. LTX frame duration is measured across frame intervals: `(frames - 1) / fps`.
+
+
+## Resolution Info utility
+
+**LTX-2 Beta: Resolution Info** accepts pixel width and height and outputs:
+- `resolution`: formatted dimensions.
+- `megapixels`: width × height / 1,000,000.
+- `suggested_use`: a tier based on the four reference targets.
+
+Reference tiers:
+- Up to 0.15 MP: Small test (512 × 288 reference).
+- Above 0.15 through 0.59 MP: Standard starting target (1024 × 576 reference).
+- Above 0.59 through 1.33 MP: Higher detail (1536 × 864 reference).
+- Above 1.33 MP: High resolution (2048 × 1152 reference).
+
+The node calculates from the actual dimensions entered; it does not resize images or enforce an aspect ratio.
