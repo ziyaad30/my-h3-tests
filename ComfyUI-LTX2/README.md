@@ -24,6 +24,12 @@ Adds **LTX-2 Structure Inspect (Test 002)** in the same category. It scans the c
 
 Use the same checkpoint dropdown. The STRING output contains the structure report; the console prints only the versioned test line and tensor/block counts.
 
+## Third milestone: Test 003
+
+Adds **LTX-2 Tensor Inventory (Test 003)**. This diagnostic groups exact tensor paths across transformer blocks, reports per-path dimensions and quantization types, counts the actual first-level module names (for example, attention submodules), and lists all tensors outside the transformer blocks. It does not load tensor payloads or run inference.
+
+Use the same GGUF dropdown. The STRING output contains the inventory; the console prints only a short versioned test line.
+
 ## Development rules
 
 - Keep this implementation isolated from `ComfyUI-H3`.
