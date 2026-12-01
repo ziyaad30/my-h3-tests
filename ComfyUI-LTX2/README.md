@@ -252,3 +252,8 @@ Adds **LTX-2 Integrated Video Transformer Block Sequence Check (Test 033)**. Thi
 ### Test 034 — Video Self-Attention Sequence Isolation
 
 Adds **LTX-2 Video Self-Attention Sequence Isolation (Test 034)** to pinpoint long-sequence numerical divergence. It compares Q/K/V projections, Q/K RMSNorm, RoPE, attention scores, softmax probabilities, value aggregation, and output projection against the independent NumPy/gguf-py reference at 8, 16, and 32 video tokens. Uses actual Q3_K block 10 or Q5_K block 0 checkpoint weights. Output is summarized by stage; CUDA required, no CPU fallback. This isolates self-attention only and does not execute text cross-attention or FFN.
+
+
+### Test 035 — CUDA Video RoPE Precision Isolation
+
+Adds **LTX-2 Video RoPE Precision Check (Test 035)**. It uses the selected checkpoint's real Q/K quantized projections, biases, and RMSNorm vectors at 8, 16, and 32 tokens, then compares CUDA FP32-trig RoPE, CUDA FP64-trig RoPE, CPU PyTorch RoPE, and the independent NumPy reference on identical normalized inputs. Each line reports only projection, normalization, and RoPE comparison maxima. This isolates CUDA trigonometric precision from projection/reference differences; it does not run attention or the rest of the transformer block. CUDA required; no CPU fallback.
