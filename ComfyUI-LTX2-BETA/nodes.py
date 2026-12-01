@@ -9,6 +9,7 @@ from .av_block import LTX2AVBlockForwardProbe
 from .av_latent_probe import LTX2AVLatentBlockProbe
 from .adaln_reference_probe import LTX2AdaLNReferenceProbe
 from .latent_patchify_reference_probe import LTX2LatentPatchifyReferenceProbe
+from .full_forward_probe import LTX2FullAVForwardProbe
 
 class LTX2GemmaGGUFLoader:
     @classmethod
@@ -90,6 +91,7 @@ NODE_CLASS_MAPPINGS={
     "LTX2AVLatentBlockProbe":LTX2AVLatentBlockProbe,
     "LTX2AdaLNReferenceProbe":LTX2AdaLNReferenceProbe,
     "LTX2LatentPatchifyReferenceProbe":LTX2LatentPatchifyReferenceProbe,
+    "LTX2FullAVForwardProbe":LTX2FullAVForwardProbe,
 }
 NODE_DISPLAY_NAME_MAPPINGS={
     "LTX2GemmaGGUFLoader":"LTX-2 Beta: Gemma GGUF Loader",
@@ -102,4 +104,5 @@ NODE_DISPLAY_NAME_MAPPINGS={
     "LTX2AVLatentBlockProbe":"LTX-2 Beta: Real Latent + AdaLN AV Block Test (B5.1)",
     "LTX2AdaLNReferenceProbe":"LTX-2 Beta: Timestep + AdaLN Numerical Reference (B5.2)",
     "LTX2LatentPatchifyReferenceProbe":"LTX-2 Beta: Latent Patchify + Projection Numerical Reference (B5.3)",
+    "LTX2FullAVForwardProbe":"LTX-2 Beta: Full 48-Block AV Forward (B6)",
 }
