@@ -502,7 +502,7 @@ def _fused_kquant_tiled_linear(packed_weights, input_matrix, output_matrix, rows
     return output_matrix
 
 
-def _fused_kquant_batched_matmul_report(reader, sample_type, batch_size=4, reference_chunk_blocks=4096):
+def _fused_kquant_batched_matmul_report(reader, sample_type, batch_size=4, reference_chunk_blocks=4096, tiled=False):
     """Compare fused Triton packed-weight batched linear output with gguf-py."""
     import numpy as np
 
@@ -515,7 +515,9 @@ def _fused_kquant_batched_matmul_report(reader, sample_type, batch_size=4, refer
         ) from exc
     if not torch.cuda.is_available():
         raise RuntimeError("Test 017 requires CUDA; CPU fallback is disabled.")
-    if _LTX2_FUSED_KQUANT_BATCH_KERNEL is None:
+    if tiled and _LTX2_FUSED_KQUANT_TILED_KERNEL is None:
+        raise RuntimeError("Test 019 Triton tiled JIT kernel is unavailable.")
+    if not tiled and _LTX2_FUSED_KQUANT_BATCH_KERNEL is None:
         raise RuntimeError("Test 017 Triton batched JIT kernel is unavailable.")
 
     try:
@@ -574,10 +576,16 @@ def _fused_kquant_batched_matmul_report(reader, sample_type, batch_size=4, refer
     input_gpu = torch.from_numpy(input_matrix.copy()).to(device=device)
     output_gpu = torch.empty((batch_size, rows), device=device, dtype=torch.float32)
 
-    _fused_kquant_linear(
-        packed_gpu, input_gpu, output_gpu, rows, columns, blocks_per_row,
-        quant_kind, block_bytes,
-    )
+    if tiled:
+        _fused_kquant_tiled_linear(
+            packed_gpu, input_gpu, output_gpu, rows, columns, blocks_per_row,
+            quant_kind, block_bytes, tile_tokens=4,
+        )
+    else:
+        _fused_kquant_linear(
+            packed_gpu, input_gpu, output_gpu, rows, columns, blocks_per_row,
+            quant_kind, block_bytes,
+        )
     torch.cuda.synchronize(device)
     fused_output = output_gpu.cpu().numpy()
 
@@ -608,7 +616,7 @@ def _fused_kquant_batched_matmul_report(reader, sample_type, batch_size=4, refer
 
     lines = [
         f"FILE: {os.path.basename(reader.path)}",
-        "TEST 017 | fused Triton packed K-quant batched linear comparison",
+        ("TEST 019 | tiled Triton packed K-quant batched linear comparison" if tiled else "TEST 017 | fused Triton packed K-quant batched linear comparison"),
         f"QUANTIZATION: {sample_type}",
         f"CUDA DEVICE: {gpu_name}",
         f"COMPUTE CAPABILITY: {capability[0]}.{capability[1]}",
@@ -697,4 +705,28 @@ class LTX2FusedKQuantTritonTokenSweep(LTX2GGUFInspect):
         reader = GGUFReader(_resolve_diffusion_gguf(checkpoint))
         report = _fused_kquant_token_sweep_report(reader, sample_type)
         print(f"[LTX-2 TEST 018] {sample_type} reusable Triton linear token sweep completed")
+        return {"ui": {"text": [report]}, "result": (report,)}
+
+
+class LTX2FusedKQuantTritonTiledLinear(LTX2GGUFInspect):
+    RETURN_NAMES = ("fused_kquant_triton_tiled_linear",)
+    FUNCTION = "compare_fused_kquant_triton_tiled_linear"
+    CATEGORY = "LTX-2/Diagnostics"
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        base = super().INPUT_TYPES()
+        base["required"]["sample_type"] = (["Q3_K", "Q5_K"],)
+        return base
+
+    def compare_fused_kquant_triton_tiled_linear(self, checkpoint, sample_type):
+        if checkpoint.startswith("<no .gguf"):
+            raise FileNotFoundError("No .gguf files were found in ComfyUI's diffusion-model folders.")
+        reader = GGUFReader(_resolve_diffusion_gguf(checkpoint))
+        reports = [
+            _fused_kquant_batched_matmul_report(reader, sample_type, batch_size=n, tiled=True)
+            for n in (1, 4, 8, 16)
+        ]
+        report = "\\n\\n".join(reports)
+        print(f"[LTX-2 TEST 019] {sample_type} tiled Triton linear token sweep completed")
         return {"ui": {"text": [report]}, "result": (report,)}
