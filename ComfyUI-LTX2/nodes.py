@@ -185,11 +185,10 @@ class LTX2StructureInspect(LTX2GGUFInspect):
 
 def _inventory_report(reader):
     """Report exact per-block tensor paths and shape frequencies without reading weights."""
-    block_re = re.compile(r"^(.*?transformer_blocks)\\.(\\d+)\\.(.+)$")
+    block_re = re.compile(r"^(.*?transformer_blocks)\.(\d+)\.(.+)$")
     path_counts = Counter()
     path_shapes = defaultdict(Counter)
     module_counts = Counter()
-    shape_counts = Counter()
     outside = []
 
     for name, dims, kind, _offset in reader.tensors:
@@ -198,16 +197,17 @@ def _inventory_report(reader):
             outside.append((name, dims, kind))
             continue
         suffix = match.group(3)
-        normalized = re.sub(r"(^|\\.)\\d+(?=\\.)", r"\\1#", suffix)
+        normalized = re.sub(r"(^|\.)\d+(?=\.)", r"\1#", suffix)
         path_counts[normalized] += 1
         path_shapes[normalized][(dims, kind)] += 1
         module_counts[suffix.split(".", 1)[0]] += 1
         shape_counts[(dims, kind)] += 1
 
+    block_ids = {int(match.group(1)) for name, *_ in reader.tensors if (match := re.search(r"transformer_blocks\.(\d+)", name))}
     lines = [
         f"FILE: {os.path.basename(reader.path)}",
         f"TEST 003 | {len(reader.tensors)} tensors | {sum(module_counts.values())} in transformer blocks",
-        f"BLOCKS: {len({int(m.group(1)) for name, *_ in reader.tensors if (m := re.search(r'transformer_blocks\\.(\\d+)', name))})}",
+        f"BLOCKS: {len(block_ids)}",
         "BLOCK MODULES (exact first path component):",
     ]
     for module, count in module_counts.most_common():
@@ -225,7 +225,7 @@ def _inventory_report(reader):
     lines.append(f"NON-BLOCK TENSORS ({len(outside)}):")
     for name, dims, kind in outside:
         lines.append(f"  {name} {list(dims)} {reader_type_name(kind)}")
-    return "\\n".join(lines)
+    return "\n".join(lines)
 
 
 class LTX2TensorInventory(LTX2GGUFInspect):
@@ -239,7 +239,7 @@ class LTX2TensorInventory(LTX2GGUFInspect):
             )
         reader = GGUFReader(_resolve_diffusion_gguf(checkpoint))
         report = _inventory_report(reader)
-        block_count = len({int(match.group(1)) for tensor in reader.tensors if (match := re.search(r"transformer_blocks\\.(\\d+)\\.", tensor[0]))})
+        block_count = len({int(match.group(1)) for tensor in reader.tensors if (match := re.search(r"transformer_blocks\.(\d+)\.", tensor[0]))})
         print("[LTX-2 TEST 003] Exact tensor inventory passed")
         print(f"[LTX-2 TEST 003] {len(reader.tensors)} tensors | {block_count} blocks | {sum(1 for t in reader.tensors if 'transformer_blocks.' not in t[0])} non-block tensors")
         return {"ui": {"text": [report]}, "result": (report,)}
