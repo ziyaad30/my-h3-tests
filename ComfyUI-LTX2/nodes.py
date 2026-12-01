@@ -201,7 +201,6 @@ def _inventory_report(reader):
         path_counts[normalized] += 1
         path_shapes[normalized][(dims, kind)] += 1
         module_counts[suffix.split(".", 1)[0]] += 1
-        shape_counts[(dims, kind)] += 1
 
     block_ids = {int(match.group(1)) for name, *_ in reader.tensors if (match := re.search(r"transformer_blocks\.(\d+)", name))}
     lines = [
