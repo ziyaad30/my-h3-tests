@@ -105,3 +105,8 @@ Adds **LTX-2 Beta: Full 48-Block AV Forward (B6)**. Connect the same video/audio
 The user completed all 48 transformer blocks on the target setup. The run executed 1,344 real checkpoint projections (1,176 Q3_K and 168 Q5_K), cleared the CUDA cache 48 times, and took 80,218.961 ms. Finite outputs: video `[1,128,4096]` RMS 49.43737; audio `[1,9,2048]` RMS 1245.724. Peak CUDA allocation was 227.5 MiB. This is a complete forward execution, not a numerical-reference pass or generated video. The audio RMS is unusually high relative to the single-block B5.1 output, so per-block RMS inspection is required before sampler work.
 
 The streamed block loop now displays ComfyUI's native progress bar, updating once per completed block, and reports per-block video/audio RMS. Re-run B6 to obtain the activation stability trace.
+
+
+## B6.1 — Audio activation tracing
+
+The B6 node now reports exact GGUF FFN tensor dimensions and audio RMS after each block's audio self-attention, text cross-attention, video-to-audio cross-attention, and FFN. The native ComfyUI progress bar remains active and advances once per completed block. No numerical operations have been changed in this update; the new report is intended to isolate the source of the audio RMS growth seen in the user's B6 trace.
