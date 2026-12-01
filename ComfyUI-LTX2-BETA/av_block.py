@@ -123,6 +123,14 @@ class GGUFBlockWeights:
             )
 
     def _validate_block(self):
+        self.block_tensor_count = sum(
+            name.startswith(self.prefix) for name in self.entries
+        )
+        if self.block_tensor_count != 72:
+            raise ValueError(
+                f"Block {self.block_index}: expected the Test 049 schema of 72 tensors, "
+                f"found {self.block_tensor_count}"
+            )
         attention = (
             ("attn1", VIDEO_DIM, VIDEO_DIM, HEADS, VIDEO_HEAD_DIM),
             ("attn2", VIDEO_DIM, VIDEO_DIM, HEADS, VIDEO_HEAD_DIM),
@@ -448,7 +456,7 @@ def run_av_block(checkpoint, block_index, video_context, audio_context,
     report = "\n".join([
         "TEST B5.0 | real GGUF single-block AV transformer forward",
         f"CHECKPOINT: {os.path.basename(path)}",
-        f"BLOCK: {block_index} | validated transformer blocks: 48",
+        f"BLOCK: {block_index} | block tensors: {weights.block_tensor_count}/72 | transformer blocks: 48",
         "BLOCK CONFIG: video=4096 (32x128) | audio=2048 (32x64) | connector=3840",
         f"CONNECTOR INPUT: video={tuple(video_context.shape)} | audio={tuple(audio_context.shape)} | mask={tuple(attention_mask.shape)}",
         f"CAPTION PROJECTIONS: video={tuple(vctx.shape)} | audio={tuple(actx.shape)} | LTX-2 19B DiT-side",
