@@ -189,3 +189,10 @@ Adds **LTX-2 Real Video Self-Attention Check (Test 024)**. It loads one checkpoi
 The independent CPU reference decodes each selected Q3_K/Q5_K matrix with gguf-py and computes the projections, RMSNorm, RoPE, attention scores, softmax, attended values, and output projection with NumPy. Both 1-token and 4-token cases are checked with rtol=1e-4 and atol=1e-4. The test resolves the output projection tensor name from the actual GGUF tensor directory rather than assuming its serialized suffix.
 
 Run **Q3_K** and **Q5_K** separately. Q3_K selects block 10 and Q5_K selects block 0, matching Test 023. This validates the isolated video self-attention module, not AdaLN input modulation, residual addition, cross-attention, FFN, production patchifier positions, or a complete transformer block. CUDA and the installed gguf-py package are required; there is no CPU fallback.
+
+
+### Test 025 — Real Video Text Cross-Attention
+
+Adds **LTX-2 Real Video Text Cross-Attention Check (Test 025)**. It loads the selected block's actual video `attn2` Q/K/V/output projection matrices and biases, plus its stored full-width Q/K RMSNorm vectors. Deterministic synthetic video-query inputs and synthetic text-context inputs are projected using the packed Q3_K/Q5_K Triton linear path. The test applies Q/K RMSNorm, then unmasked cross-attention and the output projection. No RoPE is applied, matching the official `BasicAVTransformerBlock._apply_text_cross_attention` call path.
+
+The independent CPU reference separately decodes the checkpoint matrices with `gguf-py` and computes projections, normalization, attention scores, softmax, attended values, and output projection with NumPy. It checks 1 and 4 video query tokens against 5 text-context tokens. This validates the video text-cross-attention module with already-projected-width context vectors; it does not validate the text encoder, caption projection, context masks, prompt AdaLN, or complete block residual path. Run both Q3_K and Q5_K.
