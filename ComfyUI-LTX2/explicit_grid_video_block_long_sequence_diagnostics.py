@@ -270,14 +270,25 @@ def _real_video_block_long_sequence_report(reader, sample_type, positions_overri
                     ref_value = float(expected[index])
                     gpu_value = float(actual_np[index])
                     tolerance = np.float32(1e-4) + np.float32(1e-4) * np.abs(expected)
-                    exceed = int(np.count_nonzero(delta > tolerance))
+                    exceed_mask = delta > tolerance
+                    exceed = int(np.count_nonzero(exceed_mask))
+                    ratio = delta.astype(np.float64) / tolerance.astype(np.float64)
+                    ratio_index = np.unravel_index(int(np.argmax(ratio)), ratio.shape)
+                    over_index = ratio_index if exceed else None
+                    over_gpu = float(actual_np[over_index]) if over_index is not None else float("nan")
+                    over_cpu = float(expected[over_index]) if over_index is not None else float("nan")
+                    over_delta = over_gpu - over_cpu if over_index is not None else float("nan")
+                    over_allowed = float(tolerance[over_index]) if over_index is not None else float("nan")
                     rmse = float(np.sqrt(np.mean(np.square(actual_np - expected, dtype=np.float64))))
                     lines.append(
                         f"FFN OUTPUT DETAIL | TOKENS: {token_count} | "
                         f"MAX_ABS: {diff:.9g} | RMSE: {rmse:.9g} | "
                         f"OVER_TOL: {exceed}/{delta.size} | "
-                        f"INDEX: {index} | GPU: {gpu_value:.9g} | CPU: {ref_value:.9g} | "
-                        f"DELTA: {gpu_value-ref_value:.9g} | "
+                        f"MAX_ABS_INDEX: {index} | MAX_ABS_GPU: {gpu_value:.9g} | "
+                        f"MAX_ABS_CPU: {ref_value:.9g} | "
+                        f"OVER_TOL_INDEX: {over_index} | OVER_TOL_GPU: {over_gpu:.9g} | "
+                        f"OVER_TOL_CPU: {over_cpu:.9g} | OVER_TOL_DELTA: {over_delta:.9g} | "
+                        f"OVER_TOL_ALLOWED: {over_allowed:.9g} | "
                         f"CPU_ABS_MAX: {float(np.max(np.abs(expected))):.9g}"
                     )
         worst_label,worst_diff,_=max(stage_results,key=lambda item:item[1])
