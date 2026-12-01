@@ -459,6 +459,7 @@ class LTX2RealQProjectionNormCheck(LTX2GGUFInspect):
 def _ltx2_video_rope_torch(input_tensor, positions):
     """Apply the upstream LTX-2 split 3-axis video RoPE to [1, tokens, 4096]."""
     import math
+    import numpy as np
     import torch
 
     inner_dim = int(input_tensor.shape[-1])
@@ -467,14 +468,20 @@ def _ltx2_video_rope_torch(input_tensor, positions):
     max_pos = (20.0, 2048.0, 2048.0)
     theta = 10000.0
     n_pos_dims = 3
-    indices = theta ** torch.linspace(
+
+    # Match the upstream double-precision frequency-grid generator. The
+    # float32 torch.pow path differs at high frequencies, obscuring validation
+    # of the RoPE rotation itself.
+    exponents = np.linspace(
         math.log(1.0, theta),
         math.log(theta, theta),
         inner_dim // (2 * n_pos_dims),
-        dtype=torch.float32,
+        dtype=np.float64,
     )
-    indices = indices.to(device=positions.device, dtype=torch.float32)
-    indices = indices * (math.pi / 2.0)
+    indices_np = np.power(theta, exponents) * (math.pi / 2.0)
+    indices = torch.from_numpy(indices_np.astype(np.float32)).to(
+        device=positions.device, dtype=torch.float32
+    )
 
     # LTX-2's use_middle_indices_grid=True: each [start, end] pair becomes
     # its midpoint before normalization to the temporal / height / width grid.
