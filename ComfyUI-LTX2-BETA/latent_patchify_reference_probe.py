@@ -84,7 +84,7 @@ def _difference(actual, reference):
     return max_abs, max_rel
 
 
-def run_b53(checkpoint, block_index, video_latent, audio_latent):
+def run_b53(checkpoint, block_index, video_latent, audio_latent, causal_temporal_positioning):
     if not torch.cuda.is_available():
         raise RuntimeError("B5.3 requires CUDA for production-path comparison; CPU-only fallback is disabled")
     if not 0 <= int(block_index) < 48:
@@ -102,10 +102,10 @@ def run_b53(checkpoint, block_index, video_latent, audio_latent):
     # Production patchifier implementation, run on CPU so its output can be
     # compared directly with the separate NumPy layout/coordinate reference.
     video_tokens, audio_tokens, video_coords, audio_coords = _patchify(
-        video.detach().cpu().float(), audio.detach().cpu().float(), False
+        video.detach().cpu().float(), audio.detach().cpu().float(), bool(causal_temporal_positioning)
     )
     ref_video, ref_audio, ref_video_coords, ref_audio_coords = _numpy_patchify(
-        video, audio, False
+        video, audio, bool(causal_temporal_positioning)
     )
 
     video_patch_error = _difference(video_tokens.detach().cpu().numpy(), ref_video)
@@ -154,6 +154,7 @@ def run_b53(checkpoint, block_index, video_latent, audio_latent):
         f"BLOCK CONFIG: block={int(block_index)} | transformer blocks=48",
         f"VIDEO LATENT: {tuple(video.shape)} -> tokens={tuple(video_tokens.shape)}",
         f"AUDIO LATENT: {tuple(audio.shape)} -> tokens={tuple(audio_tokens.shape)}",
+        f"VIDEO CAUSAL COORDINATE FIX: {bool(causal_temporal_positioning)}",
         "PATCHIFY REFERENCE: independent NumPy transpose/reshape + coordinate construction",
         f"VIDEO PATCHIFY: max_abs={video_patch_error[0]:.9g} | exact={np.array_equal(video_tokens.detach().cpu().numpy(), ref_video)} | PASS",
         f"AUDIO PATCHIFY: max_abs={audio_patch_error[0]:.9g} | exact={np.array_equal(audio_tokens.detach().cpu().numpy(), ref_audio)} | PASS",
@@ -187,6 +188,7 @@ class LTX2LatentPatchifyReferenceProbe:
             "block_index": ("INT", {"default": 10, "min": 0, "max": 47}),
             "video_latent": ("LATENT",),
             "audio_latent": ("LATENT",),
+            "causal_temporal_positioning": ("BOOLEAN", {"default": False}),
         }}
 
     RETURN_TYPES = ("STRING",)
@@ -195,8 +197,8 @@ class LTX2LatentPatchifyReferenceProbe:
     CATEGORY = "LTX-2 Beta/Diagnostics"
     OUTPUT_NODE = True
 
-    def run(self, checkpoint, block_index, video_latent, audio_latent):
+    def run(self, checkpoint, block_index, video_latent, audio_latent, causal_temporal_positioning):
         if checkpoint.startswith("<no GGUF"):
             raise RuntimeError("B5.3 could not find a GGUF checkpoint in diffusion_models.")
-        report = run_b53(checkpoint, block_index, video_latent, audio_latent)
+        report = run_b53(checkpoint, block_index, video_latent, audio_latent, causal_temporal_positioning)
         return {"ui": {"text": [report]}, "result": (report,)}
