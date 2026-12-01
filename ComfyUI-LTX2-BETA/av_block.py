@@ -283,8 +283,13 @@ class GGUFBlockWeights:
                 (a_cross_gate_ts, (batch, audio_tokens, 1, AUDIO_DIM)),
             )
             for tensor, shape in required:
-                if tuple(tensor.shape) != shape or tensor.device.type != "cuda":
-                    raise ValueError(f"Bad B5.1 modulation tensor: expected CUDA {shape}, got {tuple(tensor.shape)} on {tensor.device}")
+                valid_shape = (
+                    tensor.shape[0] == shape[0]
+                    and tensor.shape[1] in (1, shape[1])
+                    and tuple(tensor.shape[2:]) == tuple(shape[2:])
+                )
+                if not valid_shape or tensor.device.type != "cuda":
+                    raise ValueError(f"Bad B5.1 modulation tensor: expected CUDA [B,1|{shape[1]},{shape[2]},{shape[3]}], got {tuple(tensor.shape)} on {tensor.device}")
 
         # Video self-attention and text cross-attention.
         v_shift, v_scale = self.ada(v_table, v_ts, 0, 2)
