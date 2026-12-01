@@ -5,10 +5,9 @@ import os
 import time
 import numpy as np
 import torch
-import torch.nn.functional as F
 
 from .dense_probe import _resolve_gguf
-from .gguf_reader import GGUFReader, GGML_TYPES
+from .gguf_reader import GGUFReader
 from .av_block import VIDEO_DIM, AUDIO_DIM, GGUFBlockWeights, _dense_array
 from .av_latent_probe import _adaln
 
