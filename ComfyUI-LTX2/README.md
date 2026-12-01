@@ -318,6 +318,6 @@ Adds **LTX-2 Explicit Grid Integrated Video Block Long-Sequence Sweep (Test 046)
 
 ### Test 049 — Complete AV Block Tensor Manifest
 
-Adds **LTX-2 AV Block Tensor Manifest (Test 049)**. This reads the selected GGUF's tensor directory and reports the exact attention, Q/K normalization, FFN, and modulation-table paths for a selected transformer block. It also checks required projection/bias/norm path coverage across all detected blocks and lists relevant top-level conditioning/output tensors and quantization counts.
+Adds **LTX-2 AV Block Tensor Manifest (Test 049)**. This reads the selected GGUF's tensor directory and reports the exact attention, Q/K normalization, FFN, and modulation-table paths for a selected transformer block. It also checks required projection/bias path coverage across all detected blocks and reports Q/K norm coverage separately and lists relevant top-level conditioning/output tensors and quantization counts.
 
 Run Test 049 once with the distilled Q3_K_S checkpoint before wiring the full AV block. It reads no tensor payloads and does not allocate model weights or run inference. Its purpose is to make the implementation bind to the checkpoint's actual names and shapes rather than guessed names.
