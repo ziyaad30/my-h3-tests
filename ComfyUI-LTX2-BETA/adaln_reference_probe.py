@@ -31,12 +31,15 @@ def _cpu_linear(reader, name, x):
     in_features, out_features = dims
     if x.shape[-1] != in_features:
         raise ValueError(f"{name}: input width {x.shape[-1]} != GGUF input width {in_features}")
-    w = weight.numpy().reshape(in_features, out_features)
+    # GGUF stores linear dimensions as [in_features, out_features], while
+    # the logical PyTorch weight is [out_features, in_features]. The payload
+    # order matches the latter contiguous matrix layout used by the loader.
+    w = weight.numpy().reshape(out_features, in_features)
     bias_name = name[:-6] + "bias"
     bias, bias_dims, bias_kind = _dense_array(reader, bias_name)
     if bias_kind not in ("F32", "BF16") or bias_dims != (out_features,):
         raise ValueError(f"{bias_name}: expected dense bias [{out_features}], got {bias_kind} {bias_dims}")
-    y = x.numpy() @ w
+    y = x.numpy() @ w.T
     y += bias.numpy().reshape(1, out_features)
     return torch.from_numpy(np.asarray(y, dtype=np.float32).copy())
 
