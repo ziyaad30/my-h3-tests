@@ -118,7 +118,23 @@ def run_b61(checkpoint, video_latent, audio_latent, video_context, audio_context
     reference_output, output_type = _cpu_linear(
         reader, f"{prefix}.net.2.weight", reference_gelu,
     )
-    reference_update = reference_output.reshape(gate.shape) * gate
+    if reference_output.size != residual.size:
+        raise ValueError(
+            f"Audio FFN output has {reference_output.size} values, "
+            f"but residual input has shape {residual.shape} ({residual.size} values)"
+        )
+    reference_output_tokens = reference_output.reshape(residual.shape)
+    if gate.shape[-1] != AUDIO_DIM or gate.ndim > residual.ndim:
+        raise ValueError(
+            f"Audio FFN gate shape {gate.shape} cannot broadcast over residual {residual.shape}"
+        )
+    try:
+        reference_update = reference_output_tokens * gate
+    except ValueError as exc:
+        raise ValueError(
+            f"Audio FFN gate shape {gate.shape} does not broadcast over "
+            f"token output shape {reference_output_tokens.shape}"
+        ) from exc
     reference_residual = residual + reference_update
 
     comparisons = [
