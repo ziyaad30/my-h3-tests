@@ -47,7 +47,14 @@ def _load_one_connector(checkpoint_path: str,prefix: str):
         missing=sorted(expected_keys-actual_keys)
         unexpected=sorted(actual_keys-expected_keys)
         if missing or unexpected:
-            raise RuntimeError(f"Connector tensor-name mismatch for {prefix.rstrip('.')}: missing={missing}; unexpected={unexpected}")
+            raise RuntimeError(
+                f"Connector state-dict mismatch for {prefix.rstrip('.')}. "
+                f"module={type(module).__module__}.{type(module).__name__}; "
+                f"module_tensor_count={len(expected_keys)}; checkpoint_tensor_count={len(actual_keys)}; "
+                f"missing_from_checkpoint={missing}; unexpected_in_checkpoint={unexpected}; "
+                f"module_expected_keys={sorted(expected_keys)}; "
+                f"checkpoint_keys={sorted(actual_keys)}"
+            )
         if len(actual_keys)!=29:
             raise RuntimeError(f"Expected 29 tensors for {prefix.rstrip('.')}, found {len(actual_keys)}")
         state={}
