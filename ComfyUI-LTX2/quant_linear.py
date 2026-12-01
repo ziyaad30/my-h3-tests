@@ -756,6 +756,25 @@ def _real_qk_rope_report(reader, sample_type):
         q_reference = _ltx2_video_rope_numpy(q_normed_cpu[None, ...], positions)
         k_reference = _ltx2_video_rope_numpy(k_normed_cpu[None, ...], positions)
 
+        # Re-run the exact same RoPE helper on CPU using the GPU RMSNorm
+        # outputs. This separates CUDA-vs-CPU trigonometric behavior from
+        # differences between the independent NumPy reference and Torch math.
+        positions_cpu_torch = torch.from_numpy(positions.copy())
+        q_rope_cpu_torch = _ltx2_video_rope_torch(
+            torch.from_numpy(q_normed_gpu_cpu.copy()).unsqueeze(0),
+            positions_cpu_torch,
+        ).numpy()
+        k_rope_cpu_torch = _ltx2_video_rope_torch(
+            torch.from_numpy(k_normed_gpu_cpu.copy()).unsqueeze(0),
+            positions_cpu_torch,
+        ).numpy()
+        q_rope_numpy_same_input = _ltx2_video_rope_numpy(
+            q_normed_gpu_cpu[None, ...], positions
+        )
+        k_rope_numpy_same_input = _ltx2_video_rope_numpy(
+            k_normed_gpu_cpu[None, ...], positions
+        )
+
         # Compare Test 017 and Test 019 on the exact same real checkpoint
         # weights and input vectors. Test 019 is diagnostic only; production
         # dispatch remains Test 017 until the failing stage is identified.
@@ -786,6 +805,10 @@ def _real_qk_rope_report(reader, sample_type):
             projection_diff = float(np.max(np.abs(projected_gpu_cpu - projected_cpu)))
             norm_diff = float(np.max(np.abs(normed_gpu_cpu - normed_cpu)))
             rope_diff = float(np.max(np.abs(actual - reference)))
+            cpu_torch_rope = q_rope_cpu_torch if label == "Q" else k_rope_cpu_torch
+            numpy_same_input = q_rope_numpy_same_input if label == "Q" else k_rope_numpy_same_input
+            cuda_cpu_rope_diff = float(np.max(np.abs(actual - cpu_torch_rope)))
+            cpu_torch_numpy_diff = float(np.max(np.abs(cpu_torch_rope - numpy_same_input)))
             passed = bool(np.allclose(actual, reference, rtol=1e-4, atol=1e-4))
             lines.extend([
                 f"TOKEN COUNT: {token_count} | PROJECTION: {label}",
@@ -793,6 +816,8 @@ def _real_qk_rope_report(reader, sample_type):
                 f"PROJECTION MAX ABS DIFFERENCE (GPU vs CPU): {projection_diff:.9g}",
                 f"RMSNORM MAX ABS DIFFERENCE (GPU vs CPU): {norm_diff:.9g}",
                 f"ROPE MAX ABS DIFFERENCE (GPU vs CPU): {rope_diff:.9g}",
+                f"ROPE CUDA vs CPU TORCH MAX ABS DIFFERENCE: {cuda_cpu_rope_diff:.9g}",
+                f"ROPE CPU TORCH vs NUMPY (SAME INPUT) MAX ABS DIFFERENCE: {cpu_torch_numpy_diff:.9g}",
             ])
             if label in tiled_projection_diffs:
                 lines.append(
