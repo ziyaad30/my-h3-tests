@@ -280,3 +280,8 @@ Adds **LTX-2 Video RoPE FP64 Stage Check (Test 039)**. It mirrors the production
 ### Test 040 — Production RoPE Python-Scalar Semantics
 
 Adds **LTX-2 Video RoPE Scalar Semantics Check (Test 040)**. It reproduces the production RoPE expression using Python-float max-position divisors and the original multiply-by-two/subtract-one expression, then compares CPU and CUDA FP64 intermediates and final FP32 angles. A control path uses explicit FP64 divisor tensors, matching the setup used by Test 039. This checks whether Python scalar handling explains the discrepancy observed in Test 037. Positions remain synthetic; this does not validate production patchifier positions or checkpoint-specific RoPE metadata. CUDA required; no CPU fallback.
+
+
+### Test 041 — CUDA RoPE Reciprocal-Division Reproduction
+
+Adds **LTX-2 Video RoPE Reciprocal Semantics Check (Test 041)**. It compares CPU FP64 true division, CPU FP64 reciprocal multiplication, actual CUDA FP64 tensor/Python-scalar division, and CUDA tensor/tensor division. It then compares the resulting FP64 RoPE angles and final FP32 angles. The purpose is to verify whether the documented PyTorch CUDA scalar-divisor reciprocal optimization reproduces the discrepancy seen in Tests 035–040. Uses synthetic positions and the reference frequency grid; it does not read production patchifier positions or checkpoint-specific RoPE metadata. CUDA required; no CPU fallback.
