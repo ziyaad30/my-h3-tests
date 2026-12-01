@@ -1,0 +1,120 @@
+"""Official ComfyUI LTX-2 1D AV text connectors."""
+from __future__ import annotations
+from pathlib import Path
+import torch
+from safetensors import safe_open
+from .gemma_encoder import AUDIO_PREFIX, GEMMA_HIDDEN, VIDEO_PREFIX
+
+CONNECTOR_HEADS=30
+CONNECTOR_HEAD_DIM=128
+CONNECTOR_LAYERS=2
+CONNECTOR_REGISTERS=128
+
+def _new_connector():
+    try:
+        import comfy.ops
+        from comfy.ldm.lightricks.embeddings_connector import Embeddings1DConnector
+    except Exception as exc:
+        raise RuntimeError("This ComfyUI build does not expose the official LTX Embeddings1DConnector") from exc
+    dtype=torch.bfloat16
+    operations=comfy.ops.pick_operations(dtype,dtype,disable_fast_fp8=True)
+    return Embeddings1DConnector(
+        attention_head_dim=CONNECTOR_HEAD_DIM,
+        num_attention_heads=CONNECTOR_HEADS,
+        num_layers=CONNECTOR_LAYERS,
+        positional_embedding_max_pos=[4096],
+        num_learnable_registers=CONNECTOR_REGISTERS,
+        apply_gated_attention=False,
+        connector_ff_bias=True,
+        dtype=dtype,
+        device=torch.device("cpu"),
+        operations=operations,
+        split_rope=True,
+        double_precision_rope=True,
+    )
+
+def _load_one_connector(checkpoint_path: str,prefix: str):
+    path=Path(checkpoint_path)
+    if not path.is_file():
+        raise FileNotFoundError(f"Connector checkpoint not found: {path}")
+    module=_new_connector()
+    expected=module.state_dict()
+    expected_shapes={name:tuple(tensor.shape) for name,tensor in expected.items()}
+    del expected
+    with safe_open(str(path),framework="pt",device="cpu") as sf:
+        actual_keys={key[len(prefix):] for key in sf.keys() if key.startswith(prefix)}
+        expected_keys=set(expected_shapes)
+        missing=sorted(expected_keys-actual_keys)
+        unexpected=sorted(actual_keys-expected_keys)
+        if missing or unexpected:
+            raise RuntimeError(f"Connector tensor-name mismatch for {prefix.rstrip('.')}: missing={missing}; unexpected={unexpected}")
+        if len(actual_keys)!=29:
+            raise RuntimeError(f"Expected 29 tensors for {prefix.rstrip('.')}, found {len(actual_keys)}")
+        state={}
+        for name in sorted(expected_keys):
+            full_name=prefix+name
+            tensor_slice=sf.get_slice(full_name)
+            actual_shape=tuple(tensor_slice.get_shape())
+            if actual_shape!=expected_shapes[name]:
+                raise RuntimeError(f"Shape mismatch for {full_name}: checkpoint={actual_shape}, module={expected_shapes[name]}")
+            tensor=sf.get_tensor(full_name)
+            if tensor.dtype!=torch.bfloat16:
+                raise RuntimeError(f"Expected BF16 tensor {full_name}, found {tensor.dtype}")
+            state[name]=tensor
+    incompatible=module.load_state_dict(state,strict=True)
+    if incompatible.missing_keys or incompatible.unexpected_keys:
+        raise RuntimeError(f"Strict connector load failed: missing={incompatible.missing_keys}, unexpected={incompatible.unexpected_keys}")
+    del state
+    module.eval()
+    return module
+
+def _run_one_connector(module,features:torch.Tensor,attention_mask:torch.Tensor):
+    if not torch.cuda.is_available():
+        raise RuntimeError("LTX-2 connector execution requires CUDA; CPU fallback is disabled")
+    device=torch.device("cuda")
+    module=module.to(device=device,dtype=torch.bfloat16)
+    hidden=features.to(device=device,dtype=torch.bfloat16)
+    input_mask=attention_mask.to(device=device,dtype=torch.float32)
+    with torch.inference_mode():
+        encoded,connector_mask=module(hidden,attention_mask=input_mask)
+    if encoded.ndim!=3 or encoded.shape[0]!=features.shape[0]:
+        raise RuntimeError(f"Unexpected connector output shape: {tuple(encoded.shape)}")
+    if encoded.shape[-1]!=GEMMA_HIDDEN:
+        raise RuntimeError(f"Connector output width {encoded.shape[-1]}; expected {GEMMA_HIDDEN}")
+    if not torch.isfinite(encoded).all():
+        raise RuntimeError("Connector output contains NaN or Inf")
+    if connector_mask is None:
+        raise RuntimeError("Official connector did not return an attention mask")
+    binary_mask=(connector_mask<1e-6).reshape(encoded.shape[0],-1)
+    if binary_mask.shape[1]!=encoded.shape[1]:
+        raise RuntimeError(f"Connector mask shape {tuple(binary_mask.shape)} does not match sequence length {encoded.shape[1]}")
+    result=encoded.to(device="cpu").contiguous()
+    result_mask=binary_mask.to(device="cpu").contiguous()
+    del hidden,encoded,connector_mask,binary_mask
+    module=module.to(device="cpu")
+    del module
+    torch.cuda.synchronize()
+    torch.cuda.empty_cache()
+    return result,result_mask
+
+def encode_av_contexts(gemma_handle,features:torch.Tensor,attention_mask:torch.Tensor):
+    """Run both AV connectors sequentially; only one modality's weights occupy CUDA at once."""
+    if features.ndim!=3 or features.shape[-1]!=GEMMA_HIDDEN:
+        raise ValueError(f"Expected projected features [B,T,{GEMMA_HIDDEN}], got {tuple(features.shape)}")
+    if attention_mask.ndim!=2 or tuple(attention_mask.shape)!=tuple(features.shape[:2]):
+        raise ValueError(f"Attention mask {tuple(attention_mask.shape)} does not match features {tuple(features.shape[:2])}")
+    if not torch.isfinite(features).all():
+        raise ValueError("Projected Gemma features contain NaN or Inf")
+    outputs=[]
+    masks=[]
+    for modality,prefix in (("video",VIDEO_PREFIX),("audio",AUDIO_PREFIX)):
+        module=_load_one_connector(gemma_handle.connector_path,prefix)
+        context,mask=_run_one_connector(module,features,attention_mask)
+        outputs.append(context)
+        masks.append(mask)
+        print(f"[LTX-2 BETA B1] {modality} connector | input={tuple(features.shape)} | output={tuple(context.shape)} | dtype={context.dtype} | finite=True")
+    if outputs[0].shape!=outputs[1].shape:
+        raise RuntimeError(f"Video/audio connector output mismatch: {tuple(outputs[0].shape)} vs {tuple(outputs[1].shape)}")
+    if masks[0].shape!=masks[1].shape or not torch.equal(masks[0],masks[1]):
+        raise RuntimeError("Video/audio connector attention masks do not match")
+    return outputs[0],outputs[1],masks[0]

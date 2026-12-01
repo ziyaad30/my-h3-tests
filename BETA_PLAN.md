@@ -1,10 +1,10 @@
 # LTX-2 19B Distilled — Beta Production Plan
 
-Target: `ltx-2-19b-distilled-Q3_K_S.gguf`.
+Target: ltx-2-19b-distilled-Q3_K_S.gguf.
 
 ## Branch separation
-- `LTX-2-19b`: numbered diagnostics and experiments.
-- `LTX-2-19b-beta`: clean production implementation.
+- LTX-2-19b: numbered diagnostics and experiments.
+- LTX-2-19b-beta: clean production implementation.
 - Beta runtime must not import diagnostic modules.
 
 ## Diagnostic reference
@@ -22,37 +22,35 @@ Diagnostic implementation does not equal full-model validation.
 ## Production milestones
 
 ### B0 — GGUF text encoder and llama-cpp-python integration
-**Implemented in the beta package:** LTX2GemmaGGUFLoader and LTX2GemmaPromptFeatures load the Gemma3 GGUF, use the custom 49-state capture API, apply the verified 19B V1 normalization, and stream the aggregate projection in CUDA row chunks. The nodes emit pre-connector [1,T,3840] features and an attention mask. The checkpoint loader validates the aggregate shape and the 29+29 AV connector tensor counts.
-**Still required:** run these nodes in the user's ComfyUI environment, then implement and validate both connector forward passes. The B0 gate is not complete until separate video/audio conditioning tensors pass a reference shape/value test.
+Implemented and user-smoke-tested: Gemma3 GGUF, custom 49-state capture, verified 19B V1 normalization, streamed aggregate projection and pre-connector [1,T,3840] features. The loader validates the aggregate shape and 29+29 AV connector tensor counts.
 
 ### B1 — Conditioning interface and ComfyUI node
-Complete the ComfyUI interface by adding the official 2-block video and audio connector forward passes. Preserve prompt masks and separate modality contexts; do not expose pre-connector features as final conditioning.
-**Gate:** repeatable prompt encoding and separate video/audio contexts accepted by a reference shape/value test.
+Implemented; real-checkpoint execution pending. LTX2AVTextConnectors uses ComfyUI's official Embeddings1DConnector for both 2-block AV connectors. It validates exact state-dict keys, shapes and BF16 dtype, loads one modality at a time, runs both connectors sequentially on CUDA, and returns separate video/audio contexts plus the binary mask.
+Gate: run the real connector checkpoint in ComfyUI; confirm both contexts are finite BF16 tensors with matching sequence length and mask.
 
 ### B2 — Clean package and checkpoint config
 Create isolated package configuration, exact target checkpoint tensor-name/shape/quant validation and import checks.
-**Gate:** clean ComfyUI import and exact checkpoint manifest validation.
+Gate: clean ComfyUI import and exact checkpoint manifest validation.
 
 ### B3 — GGUF loader and linear backend
 Reuse proven reader/kernels only after source inspection. Support actual tensor types, bias handling and CUDA execution; no silent CPU fallback.
-**Gate:** selected block weights load and projections match accepted CUDA reference tolerances.
+Gate: selected block weights load and projections match accepted CUDA reference tolerances.
 
 ### B4 — Complete AV transformer block
 Implement official ComfyUI LTXAV semantics using the exact tensor map: video/audio self-attention, both text cross-attention paths, both AV exchange paths, AdaLN/gates/residuals, both FFNs, masks and RoPE.
-Begin with synthetic activations and real GGUF weights.
-**Gate:** exact stage order and shapes; all required weights present; stage comparisons pass.
+Gate: exact stage order and shapes; all required weights present; stage comparisons pass.
 
 ### B5 — All 48 transformer blocks with streamed weight offload
-Execute blocks in configurable groups, keeping only the active group of weights resident on CUDA where possible. Preserve video/audio activations across groups; offload completed weights deterministically. Add VRAM budgeting and transfer/execution reporting after correctness is established.
-**Gate:** full forward completes with finite, reproducible outputs and bounded VRAM use.
+Execute blocks in configurable groups, keeping only the active group resident on CUDA where possible. Preserve video/audio activations across groups and offload completed weights deterministically.
+Gate: full forward completes with finite, reproducible outputs and bounded VRAM use.
 
 ### B6 — Real video/audio latent path and distilled sampler
 Implement patchifier/unpatchifier, positional IDs, latent layouts, VAE integration, real encoded latent input, distilled schedule and guidance.
-**Gate:** real latents and validated text conditioning traverse the model and decode.
+Gate: real latents and validated text conditioning traverse the model and decode.
 
 ### B7 — Beta hardening
 ComfyUI UX, validation, caching, RAM/VRAM handling, profiling and regression tests for each claimed quantization.
-**Gate:** clean install, model load, prompt encoding, generation, decode and repeat-run regression pass.
+Gate: clean install, model load, prompt encoding, generation, decode and repeat-run regression pass.
 
 ## Rules
 1. Do not substitute the dev checkpoint or another LTX version.

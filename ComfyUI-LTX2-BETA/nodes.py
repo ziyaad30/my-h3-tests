@@ -1,72 +1,69 @@
 """ComfyUI nodes for the LTX-2 19B distilled beta text path."""
 from __future__ import annotations
-
-from .gemma_encoder import encode_features, load_gemma
-
+from .connectors import encode_av_contexts
+from .gemma_encoder import encode_features,load_gemma
 
 class LTX2GemmaGGUFLoader:
     @classmethod
     def INPUT_TYPES(cls):
-        return {
-            "required": {
-                "gemma_gguf": ("STRING", {"default": "models/clip/gemma-3-12b-it-Q3_K_S.gguf"}),
-                "connector_safetensors": ("STRING", {"default": "models/clip/ltx-2-19b-embeddings_connector_distill_bf16.safetensors"}),
-                "llama_wheel_path": ("STRING", {"default": ""}),
-                "gpu_layers": ("INT", {"default": 15, "min": 0, "max": 99}),
-                "context": ("INT", {"default": 512, "min": 128, "max": 8192}),
-                "batch": ("INT", {"default": 128, "min": 1, "max": 2048}),
-            }
-        }
-
-    RETURN_TYPES = ("LTX2_GEMMA",)
-    RETURN_NAMES = ("gemma_encoder",)
-    FUNCTION = "load"
-    CATEGORY = "LTX-2 Beta/Text"
-
-    def load(self, gemma_gguf, connector_safetensors, llama_wheel_path, gpu_layers, context, batch):
-        handle = load_gemma(
-            gemma_gguf, connector_safetensors, gpu_layers, context, batch, llama_wheel_path
-        )
-        print(
-            "[LTX-2 BETA B0] Gemma3 loaded | capture=49x3840 | "
-            f"aggregate={handle.aggregate_shape} | "
-            f"video_connector_tensors={handle.video_tensor_count} | "
-            f"audio_connector_tensors={handle.audio_tensor_count}"
-        )
+        return {"required":{
+            "gemma_gguf":("STRING",{"default":"models/clip/gemma-3-12b-it-Q3_K_S.gguf"}),
+            "connector_safetensors":("STRING",{"default":"models/clip/ltx-2-19b-embeddings_connector_distill_bf16.safetensors"}),
+            "llama_wheel_path":("STRING",{"default":""}),
+            "gpu_layers":("INT",{"default":15,"min":0,"max":99}),
+            "context":("INT",{"default":512,"min":128,"max":8192}),
+            "batch":("INT",{"default":128,"min":1,"max":2048}),
+        }}
+    RETURN_TYPES=("LTX2_GEMMA",)
+    RETURN_NAMES=("gemma_encoder",)
+    FUNCTION="load"
+    CATEGORY="LTX-2 Beta/Text"
+    def load(self,gemma_gguf,connector_safetensors,llama_wheel_path,gpu_layers,context,batch):
+        handle=load_gemma(gemma_gguf,connector_safetensors,gpu_layers,context,batch,llama_wheel_path)
+        print("[LTX-2 BETA B0] Gemma3 loaded | capture=49x3840 | "+f"aggregate={handle.aggregate_shape} | video_connector_tensors={handle.video_tensor_count} | audio_connector_tensors={handle.audio_tensor_count}")
         return (handle,)
-
 
 class LTX2GemmaPromptFeatures:
     @classmethod
     def INPUT_TYPES(cls):
-        return {
-            "required": {
-                "gemma_encoder": ("LTX2_GEMMA",),
-                "prompt": ("STRING", {"multiline": True, "default": "A small red fox walks through a snowy forest."}),
-                "projection_chunk_rows": ("INT", {"default": 64, "min": 1, "max": 3840}),
-            }
-        }
+        return {"required":{
+            "gemma_encoder":("LTX2_GEMMA",),
+            "prompt":("STRING",{"multiline":True,"default":"A small red fox walks through a snowy forest."}),
+            "projection_chunk_rows":("INT",{"default":64,"min":1,"max":3840}),
+        }}
+    RETURN_TYPES=("LTX2_TEXT_FEATURES","LTX2_ATTENTION_MASK")
+    RETURN_NAMES=("projected_features","attention_mask")
+    FUNCTION="encode"
+    CATEGORY="LTX-2 Beta/Text"
+    def encode(self,gemma_encoder,prompt,projection_chunk_rows):
+        features,mask=encode_features(gemma_encoder,prompt,projection_chunk_rows)
+        print("[LTX-2 BETA B0] Prompt encoded | "+f"tokens={features.shape[1]} | features={tuple(features.shape)} | dtype={features.dtype} | finite=True")
+        return (features,mask)
 
-    RETURN_TYPES = ("LTX2_TEXT_FEATURES", "LTX2_ATTENTION_MASK")
-    RETURN_NAMES = ("projected_features", "attention_mask")
-    FUNCTION = "encode"
-    CATEGORY = "LTX-2 Beta/Text"
+class LTX2AVTextConnectors:
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {"required":{
+            "gemma_encoder":("LTX2_GEMMA",),
+            "projected_features":("LTX2_TEXT_FEATURES",),
+            "attention_mask":("LTX2_ATTENTION_MASK",),
+        }}
+    RETURN_TYPES=("LTX2_VIDEO_CONTEXT","LTX2_AUDIO_CONTEXT","LTX2_ATTENTION_MASK")
+    RETURN_NAMES=("video_context","audio_context","attention_mask")
+    FUNCTION="apply"
+    CATEGORY="LTX-2 Beta/Text"
+    def apply(self,gemma_encoder,projected_features,attention_mask):
+        video,audio,mask=encode_av_contexts(gemma_encoder,projected_features,attention_mask)
+        print("[LTX-2 BETA B1] AV contexts ready | "+f"video={tuple(video.shape)} | audio={tuple(audio.shape)} | mask={tuple(mask.shape)} | dtype={video.dtype} | finite=True")
+        return (video,audio,mask)
 
-    def encode(self, gemma_encoder, prompt, projection_chunk_rows):
-        features, mask = encode_features(gemma_encoder, prompt, projection_chunk_rows)
-        print(
-            "[LTX-2 BETA B0] Prompt encoded | "
-            f"tokens={features.shape[1]} | features={tuple(features.shape)} | "
-            f"dtype={features.dtype} | finite=True"
-        )
-        return (features, mask)
-
-
-NODE_CLASS_MAPPINGS = {
-    "LTX2GemmaGGUFLoader": LTX2GemmaGGUFLoader,
-    "LTX2GemmaPromptFeatures": LTX2GemmaPromptFeatures,
+NODE_CLASS_MAPPINGS={
+    "LTX2GemmaGGUFLoader":LTX2GemmaGGUFLoader,
+    "LTX2GemmaPromptFeatures":LTX2GemmaPromptFeatures,
+    "LTX2AVTextConnectors":LTX2AVTextConnectors,
 }
-NODE_DISPLAY_NAME_MAPPINGS = {
-    "LTX2GemmaGGUFLoader": "LTX-2 Beta: Gemma GGUF Loader",
-    "LTX2GemmaPromptFeatures": "LTX-2 Beta: Gemma Prompt Features",
+NODE_DISPLAY_NAME_MAPPINGS={
+    "LTX2GemmaGGUFLoader":"LTX-2 Beta: Gemma GGUF Loader",
+    "LTX2GemmaPromptFeatures":"LTX-2 Beta: Gemma Prompt Features",
+    "LTX2AVTextConnectors":"LTX-2 Beta: AV Text Connectors",
 }
