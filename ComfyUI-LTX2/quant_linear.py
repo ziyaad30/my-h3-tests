@@ -474,6 +474,7 @@ def _ltx2_video_rope_torch(input_tensor, positions):
         dtype=torch.float32,
     )
     indices = indices.to(device=positions.device, dtype=torch.float32)
+    indices = indices * (math.pi / 2.0)
 
     # LTX-2's use_middle_indices_grid=True: each [start, end] pair becomes
     # its midpoint before normalization to the temporal / height / width grid.
@@ -532,6 +533,7 @@ def _ltx2_video_rope_numpy(input_tensor, positions):
         dtype=np.float32,
     )
     indices = np.power(np.float32(theta), exponents).astype(np.float32, copy=False)
+    indices = indices * np.float32(math.pi / 2.0)
 
     position_midpoints = positions.mean(axis=-1)
     fractional = position_midpoints / max_pos[None, None, :]
