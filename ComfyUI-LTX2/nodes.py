@@ -920,6 +920,144 @@ class LTX2TensorPayloadSweep(LTX2GGUFInspect):
         return {"ui": {"text": [report]}, "result": (report,)}
 
 
+
+
+def _dequantize_q3k_block(block):
+    """Decode one 256-value Q3_K block using the GGML reference layout."""
+    import numpy as np
+
+    if len(block) != 110:
+        raise ValueError(f"Q3_K block must be 110 bytes, got {len(block)}")
+    raw = np.frombuffer(block, dtype=np.uint8).reshape(1, 110)
+    hmask = raw[:, :32]
+    qs = raw[:, 32:96]
+    packed_scales = raw[:, 96:108]
+    d = np.frombuffer(block[108:110], dtype=np.float16).astype(np.float32)
+
+    low = packed_scales[:, :8].reshape(1, 1, 8)
+    low = (low >> np.array([0, 4], dtype=np.uint8).reshape(1, 2, 1)).reshape(1, 16)
+    high = packed_scales[:, 8:].reshape(1, 1, 4)
+    high = (high >> np.array([0, 2, 4, 6], dtype=np.uint8).reshape(1, 4, 1)).reshape(1, 16)
+    scales = ((low & 0x0F) | ((high & 0x03) << 4)).astype(np.int8) - np.int8(32)
+    dl = (d.reshape(1, 1) * scales.astype(np.float32)).reshape(1, 16, 1)
+
+    ql = qs.reshape(1, -1, 1, 32) >> np.array(
+        [0, 2, 4, 6], dtype=np.uint8
+    ).reshape(1, 1, 4, 1)
+    qh = hmask.reshape(1, -1, 1, 32) >> np.array(
+        list(range(8)), dtype=np.uint8
+    ).reshape(1, 1, 8, 1)
+    ql = (ql.reshape(1, 16, 16) & np.uint8(3)).astype(np.int8)
+    qh = qh.reshape(1, 16, 16) & np.uint8(1)
+    qh = qh ^ np.uint8(1)
+    q = (ql - (qh << np.uint8(2)).astype(np.int8)).astype(np.float32)
+    return (dl * q).reshape(256)
+
+
+def _dequantize_q5k_block(block):
+    """Decode one 256-value Q5_K block using the GGML reference layout."""
+    import numpy as np
+
+    if len(block) != 176:
+        raise ValueError(f"Q5_K block must be 176 bytes, got {len(block)}")
+    raw = np.frombuffer(block, dtype=np.uint8).reshape(1, 176)
+    d = np.frombuffer(block[0:2], dtype=np.float16).astype(np.float32)
+    dmin = np.frombuffer(block[2:4], dtype=np.float16).astype(np.float32)
+    scales = raw[:, 4:16].reshape(1, 3, 4)
+    qh = raw[:, 16:48]
+    qs = raw[:, 48:176]
+
+    dscale, mscale, mixed = np.split(scales, 3, axis=-2)
+    sc = np.concatenate(
+        [dscale & 0x3F, (mixed & 0x0F) | ((dscale >> 2) & 0x30)], axis=-1
+    ).reshape(1, 8)
+    mn = np.concatenate(
+        [mscale & 0x3F, (mixed >> 4) | ((mscale >> 2) & 0x30)], axis=-1
+    ).reshape(1, 8)
+
+    scaled_d = (d.reshape(1, 1) * sc.astype(np.float32)).reshape(1, 8, 1)
+    scaled_m = (dmin.reshape(1, 1) * mn.astype(np.float32)).reshape(1, 8, 1)
+    ql = qs.reshape(1, -1, 1, 32) >> np.array(
+        [0, 4], dtype=np.uint8
+    ).reshape(1, 1, 2, 1)
+    qh_bits = qh.reshape(1, -1, 1, 32) >> np.array(
+        list(range(8)), dtype=np.uint8
+    ).reshape(1, 1, 8, 1)
+    ql = (ql.reshape(1, 8, 32) & np.uint8(0x0F))
+    qh_bits = (qh_bits.reshape(1, 8, 32) & np.uint8(1))
+    q = (ql | (qh_bits << np.uint8(4))).astype(np.float32)
+    return (scaled_d * q - scaled_m).reshape(256)
+
+
+def _kquant_dequant_probe_report(reader, sample_type):
+    choices = {
+        "Q3_K": ("attn1.to_q.weight", 11, 110, _dequantize_q3k_block),
+        "Q5_K": ("attn1.to_q.weight", 13, 176, _dequantize_q5k_block),
+    }
+    suffix, wanted_type, block_bytes, decoder = choices[sample_type]
+    candidates = [
+        item for item in reader.tensors
+        if (item[0] == suffix or item[0].endswith("." + suffix))
+        and item[2] == wanted_type
+    ]
+    if not candidates:
+        raise ValueError(f"No {sample_type} tensor found matching {suffix}")
+    tensor = candidates[0]
+    payload = reader.read_tensor_sample(tensor[0], max_bytes=block_bytes)
+    values = decoder(payload["sample"])
+    import numpy as np
+    if values.shape != (256,):
+        raise ValueError(f"Decoder returned unexpected shape: {values.shape}")
+    if not np.isfinite(values).all():
+        raise ValueError("Dequantized block contains NaN or infinity")
+
+    lines = [
+        f"FILE: {os.path.basename(reader.path)}",
+        f"TEST 010 | {sample_type} single-block dequantization",
+        "REFERENCE LAYOUT: ggml-org/llama.cpp gguf-py/gguf/quants.py",
+        f"TENSOR: {payload['name']}",
+        f"GGUF DIMENSIONS: {list(payload['dims'])}",
+        f"RELATIVE TENSOR OFFSET: {payload['relative_offset']}",
+        f"ABSOLUTE FILE OFFSET: {payload['absolute_offset']}",
+        f"QUANT BLOCK BYTES: {block_bytes}",
+        f"DEQUANTIZED VALUES: {values.size}",
+        "FIRST 16 VALUES: " + ", ".join(f"{float(v):.8g}" for v in values[:16]),
+        f"MIN: {float(values.min()):.8g}",
+        f"MAX: {float(values.max()):.8g}",
+        f"MEAN: {float(values.mean()):.8g}",
+        f"FINITE VALUES: {int(np.isfinite(values).sum())}/256",
+        "",
+        "VALIDATION SCOPE:",
+        "  Decodes one complete 256-value quantization block using the GGML packed",
+        "  layout and scale equations. This is not yet a comparison against a separately",
+        "  executed GGML decoder, a matrix multiplication, or a full tensor load.",
+    ]
+    return "\n".join(lines)
+
+
+class LTX2KQuantDequantProbe(LTX2GGUFInspect):
+    RETURN_NAMES = ("kquant_dequant_probe",)
+    FUNCTION = "probe_kquant_dequant"
+    CATEGORY = "LTX-2/Diagnostics"
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        base = super().INPUT_TYPES()
+        base["required"]["sample_type"] = (["Q3_K", "Q5_K"],)
+        return base
+
+    def probe_kquant_dequant(self, checkpoint, sample_type):
+        if checkpoint.startswith("<no .gguf"):
+            raise FileNotFoundError(
+                "No .gguf files were found in ComfyUI's diffusion-model folders."
+            )
+        reader = GGUFReader(_resolve_diffusion_gguf(checkpoint))
+        report = _kquant_dequant_probe_report(reader, sample_type)
+        print(f"[LTX-2 TEST 010] {sample_type} one-block dequantization completed")
+        print(f"[LTX-2 TEST 010] 256 values | {len(reader.tensors)} tensors")
+        return {"ui": {"text": [report]}, "result": (report,)}
+
+
 NODE_CLASS_MAPPINGS = {
     "LTX2GGUFInspect": LTX2GGUFInspect,
     "LTX2StructureInspect": LTX2StructureInspect,
@@ -930,6 +1068,7 @@ NODE_CLASS_MAPPINGS = {
     "LTX2CheckpointParameterAudit": LTX2CheckpointParameterAudit,
     "LTX2TensorPayloadProbe": LTX2TensorPayloadProbe,
     "LTX2TensorPayloadSweep": LTX2TensorPayloadSweep,
+    "LTX2KQuantDequantProbe": LTX2KQuantDequantProbe,
 }
 NODE_DISPLAY_NAME_MAPPINGS = {
     "LTX2GGUFInspect": "LTX-2 GGUF Inspect (Test 001)",
@@ -941,4 +1080,5 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     "LTX2CheckpointParameterAudit": "LTX-2 Checkpoint Parameter Audit (Test 007)",
     "LTX2TensorPayloadProbe": "LTX-2 Tensor Payload Probe (Test 008)",
     "LTX2TensorPayloadSweep": "LTX-2 Tensor Payload Sweep (Test 009)",
+    "LTX2KQuantDequantProbe": "LTX-2 K-Quant Dequant Probe (Test 010)",
 }
