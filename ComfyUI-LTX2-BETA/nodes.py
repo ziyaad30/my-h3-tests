@@ -5,6 +5,7 @@ from .connectors import encode_av_contexts
 from .gemma_encoder import encode_features,load_gemma
 from .quant_probe import LTX2KQuantPairedProjectionProbe
 from .dense_probe import LTX2DenseProjectionProbe
+from .av_block import LTX2AVBlockForwardProbe
 
 class LTX2GemmaGGUFLoader:
     @classmethod
@@ -82,6 +83,7 @@ NODE_CLASS_MAPPINGS={
     "LTX2BuildConditioning":LTX2BuildConditioning,
     "LTX2KQuantPairedProjectionProbe":LTX2KQuantPairedProjectionProbe,
     "LTX2DenseProjectionProbe":LTX2DenseProjectionProbe,
+    "LTX2AVBlockForwardProbe":LTX2AVBlockForwardProbe,
 }
 NODE_DISPLAY_NAME_MAPPINGS={
     "LTX2GemmaGGUFLoader":"LTX-2 Beta: Gemma GGUF Loader",
@@ -90,4 +92,5 @@ NODE_DISPLAY_NAME_MAPPINGS={
     "LTX2BuildConditioning":"LTX-2 Beta: Build CONDITIONING",
     "LTX2KQuantPairedProjectionProbe":"LTX-2 Beta: Paired Q3_K + Q5_K Projection Test (B4.1)",
     "LTX2DenseProjectionProbe":"LTX-2 Beta: Available Dense Projection Test (B4.2.2)",
+    "LTX2AVBlockForwardProbe":"LTX-2 Beta: AV Transformer Block Forward Test (B5.0)",
 }
