@@ -87,7 +87,8 @@ def run_b51(checkpoint, video_latent, audio_latent, video_context, audio_context
             timestep, frame_rate, causal_temporal_positioning,
             reference_block=None, reference_capture=None,
             video_ffn_reference_capture=None, final_output_callback=None,
-            progress_callback=None, video_timestep_values=None, prompt_cache=None, attention_backend="Auto"):
+            progress_callback=None, video_timestep_values=None, prompt_cache=None, attention_backend="Auto",
+            collect_diagnostics=True):
     if not torch.cuda.is_available():
         raise RuntimeError("B5.1 requires CUDA; CPU fallback is disabled")
     if not (0 <= block_start < 48 and 1 <= block_count <= 48 and block_start + block_count <= 48):
@@ -182,7 +183,7 @@ def run_b51(checkpoint, video_latent, audio_latent, video_context, audio_context
             bw = GGUFBlockWeights(reader, idx, attention_backend=attention_backend)
             block_load_ms += (time.perf_counter() - load_started) * 1000.0
             forward_started = time.perf_counter()
-            stage_trace = {"trace_video_ffn": idx >= 45}
+            stage_trace = {"trace_video_ffn": idx >= 45} if collect_diagnostics else None
             capture = reference_capture if reference_capture is not None and idx == reference_block else None
             video_capture = (
                 video_ffn_reference_capture
@@ -196,15 +197,17 @@ def run_b51(checkpoint, video_latent, audio_latent, video_context, audio_context
                 video_ffn_reference_capture=video_capture,
             )
             block_forward_ms += (time.perf_counter() - forward_started) * 1000.0
-            audio_stage_rms.append((idx, stage_trace))
+            if collect_diagnostics:
+                audio_stage_rms.append((idx, stage_trace))
             for kind, count in bw.quant_counts.items():
                 counts[kind] = counts.get(kind, 0) + count
             block_ids.append(idx)
-            block_rms.append((
-                idx,
-                vo.float().square().mean().sqrt().item(),
-                ao.float().square().mean().sqrt().item(),
-            ))
+            if collect_diagnostics:
+                block_rms.append((
+                    idx,
+                    vo.float().square().mean().sqrt().item(),
+                    ao.float().square().mean().sqrt().item(),
+                ))
             if progress_callback is None:
                 pbar.update_absolute(i + 1)
             else:
@@ -268,14 +271,14 @@ def run_b51(checkpoint, video_latent, audio_latent, video_context, audio_context
             )
             for idx, trace in audio_stage_rms if idx in (45, 46, 47)
         ],
-        f"VIDEO OUTPUT: {tuple(vo.shape)} | finite=True | RMS={vo.square().mean().sqrt().item():.7g}",
-        f"AUDIO OUTPUT: {tuple(ao.shape)} | finite=True | RMS={ao.square().mean().sqrt().item():.7g}",
+        f"VIDEO OUTPUT: {tuple(vo.shape)} | finite=True | RMS={vo.square().mean().sqrt().item():.7g}" if collect_diagnostics else f"VIDEO OUTPUT: {tuple(vo.shape)} | finite=True | RMS=not-collected",
+        f"AUDIO OUTPUT: {tuple(ao.shape)} | finite=True | RMS={ao.square().mean().sqrt().item():.7g}" if collect_diagnostics else f"AUDIO OUTPUT: {tuple(ao.shape)} | finite=True | RMS=not-collected",
         f"PROFILE B0 | block-load={block_load_ms:.1f} ms | forward-enqueue={block_forward_ms:.1f} ms | sync+GC+cache={block_cleanup_ms:.1f} ms",
         f"TOTAL B5.1 TIME: {elapsed:.3f} ms | CUDA PEAK ALLOCATED: {peak:.1f} MiB",
         "RESULT: EXECUTED | target-GPU numerical validation pending",
         "SCOPE: real ComfyUI LATENT inputs and checkpoint patchify/AdaLN/caption/block weights; no sampler, final output projection, VAE decode or generation.",
     ])
-    print(f"[LTX-2 PERF B0] blocks={len(block_ids)} | load={block_load_ms:.0f}ms | forward-enqueue={block_forward_ms:.0f}ms | sync+GC+cache={block_cleanup_ms:.0f}ms | cleanup_interval={blocks_per_chunk} | clears={clear_count} | total={elapsed:.0f}ms ({_format_elapsed_ms(elapsed)}) | test=PERF-05")
+    print(f"[LTX-2 PERF B0] blocks={len(block_ids)} | load={block_load_ms:.0f}ms | forward-enqueue={block_forward_ms:.0f}ms | sync+GC+cache={block_cleanup_ms:.0f}ms | cleanup_interval={blocks_per_chunk} | clears={clear_count} | diagnostics={'on' if collect_diagnostics else 'off'} | total={elapsed:.0f}ms ({_format_elapsed_ms(elapsed)}) | test=PERF-06")
     del reader, vctx, actx, mask, modulation, vo, ao, vpe, ape, vcross, across
     gc.collect()
     torch.cuda.empty_cache()
