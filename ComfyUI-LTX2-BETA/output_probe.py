@@ -18,9 +18,12 @@ AUDIO_FREQ = 16
 def _output_embedding(weights, prefix, timestep, batch, width):
     from comfy.ldm.lightricks.model import get_timestep_embedding
 
-    ts = torch.full((batch,), float(timestep) * 1000.0, device="cuda", dtype=torch.float32)
+    if isinstance(timestep, torch.Tensor):
+        ts = timestep.to(device="cuda", dtype=torch.float32).reshape(batch, -1) * 1000.0
+    else:
+        ts = torch.full((batch, 1), float(timestep) * 1000.0, device="cuda", dtype=torch.float32)
     emb = get_timestep_embedding(
-        ts, 256, flip_sin_to_cos=True, downscale_freq_shift=0.0, scale=1.0
+        ts.reshape(-1), 256, flip_sin_to_cos=True, downscale_freq_shift=0.0, scale=1.0
     ).to(device="cuda", dtype=torch.float32)
     hidden = weights.global_linear(
         f"{prefix}.emb.timestep_embedder.linear_1.weight", emb, 256, width
@@ -31,7 +34,7 @@ def _output_embedding(weights, prefix, timestep, batch, width):
     )
     # AdaLayerNormSingle returns the raw TimestepEmbedding output here;
     # its separate SiLU is applied only before the modulation linear layer.
-    return hidden.reshape(batch, 1, width)
+    return hidden.reshape(batch, -1, width)
 
 
 def _output_table(reader, name, width):
@@ -56,7 +59,7 @@ def _final_stream(weights, hidden, prefix, table_name, projection_name, width, t
 
 def run_b7(checkpoint, video_latent, audio_latent, video_context, audio_context,
            attention_mask, timestep, frame_rate, causal_temporal_positioning, quiet=False,
-           progress_callback=None):
+           progress_callback=None, video_timestep_values=None):
     from .av_latent_probe import run_b51
 
     outputs = {}
@@ -68,7 +71,8 @@ def run_b7(checkpoint, video_latent, audio_latent, video_context, audio_context,
         with torch.inference_mode():
             video_tokens = _final_stream(
                 weights, video_hidden, "adaln_single", "scale_shift_table",
-                "proj_out.weight", VIDEO_DIM, normalized_timestep,
+                "proj_out.weight", VIDEO_DIM,
+                (video_timestep_values if video_timestep_values is not None else normalized_timestep),
             )
         stage_times["video_ms"] = (time.perf_counter() - started) * 1000.0
 
@@ -118,7 +122,7 @@ def run_b7(checkpoint, video_latent, audio_latent, video_context, audio_context,
         checkpoint, video_latent, audio_latent, video_context, audio_context,
         attention_mask, 0, 48, 1, timestep, frame_rate,
         causal_temporal_positioning, final_output_callback=finish,
-        progress_callback=progress_callback,
+        progress_callback=progress_callback, video_timestep_values=video_timestep_values,
     )
     report = "\n".join([
         "TEST B7 | final AV output projections + latent unpatchification",
