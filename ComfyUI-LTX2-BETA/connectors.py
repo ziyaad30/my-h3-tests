@@ -89,6 +89,11 @@ def _configure_turing_attention(module, backend="Auto"):
         import comfy.ldm.modules.attention as attention_backend
     except Exception as exc:
         raise RuntimeError("Could not import ComfyUI's PyTorch attention backend") from exc
+    if backend == "xFormers":
+        try:
+            import xformers.ops  # noqa: F401
+        except Exception as exc:
+            raise RuntimeError("xFormers was selected, but xformers.ops is not importable in this ComfyUI environment") from exc
     function_name = "attention_xformers" if backend == "xFormers" else "attention_pytorch"
     function = getattr(attention_backend, function_name, None)
     if function is None:
