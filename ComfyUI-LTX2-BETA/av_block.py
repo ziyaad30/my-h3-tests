@@ -54,7 +54,10 @@ def _dense_array(reader, name):
 class GGUFBlockWeights:
     """One-block GGUF projection runner; matrix payloads are staged one at a time."""
 
-    def __init__(self, reader, block_index):
+    def __init__(self, reader, block_index, attention_backend="Auto"):
+        self.attention_backend = str(attention_backend)
+        if self.attention_backend not in ("Auto", "PyTorch SDPA", "xFormers"):
+            raise ValueError(f"Unsupported attention backend: {self.attention_backend}")
         self.reader = reader
         self.block_index = int(block_index)
         self.prefix = f"transformer_blocks.{self.block_index}."
@@ -236,10 +239,35 @@ class GGUFBlockWeights:
         q = q.reshape(batch, q_tokens, heads, head_dim).transpose(1, 2).contiguous()
         k = k.reshape(batch, k_tokens, heads, head_dim).transpose(1, 2).contiguous()
         v = v.reshape(batch, k_tokens, heads, head_dim).transpose(1, 2).contiguous()
-        attended = F.scaled_dot_product_attention(
-            q, k, v, attn_mask=mask, dropout_p=0.0, is_causal=False
-        )
-        attended = attended.transpose(1, 2).contiguous().reshape(batch, q_tokens, inner)
+        if self.attention_backend == "xFormers":
+            try:
+                import xformers.ops as xops
+            except Exception as exc:
+                raise RuntimeError(
+                    "xFormers attention was selected, but xformers.ops could not be imported. "
+                    "Choose Auto or PyTorch SDPA, or install a compatible xFormers build."
+                ) from exc
+            # xFormers expects [B, tokens, heads, head_dim]. The streamed
+            # transformer runs FP32 projections; use FP16 for its attention
+            # kernel on Turing, then restore FP32 for the output projection.
+            qx = q.transpose(1, 2).to(torch.float16).contiguous()
+            kx = k.transpose(1, 2).to(torch.float16).contiguous()
+            vx = v.transpose(1, 2).to(torch.float16).contiguous()
+            bias = None
+            if mask is not None:
+                if mask.dtype == torch.bool:
+                    bias = torch.zeros(mask.shape, device=mask.device, dtype=torch.float16)
+                    bias = bias.masked_fill(~mask, float("-inf"))
+                else:
+                    bias = mask.to(device=mask.device, dtype=torch.float16)
+            attended = xops.memory_efficient_attention(qx, kx, vx, attn_bias=bias, p=0.0)
+            attended = attended.to(torch.float32).reshape(batch, q_tokens, inner)
+            del qx, kx, vx, bias
+        else:
+            attended = F.scaled_dot_product_attention(
+                q, k, v, attn_mask=mask, dropout_p=0.0, is_causal=False
+            )
+            attended = attended.transpose(1, 2).contiguous().reshape(batch, q_tokens, inner)
         result = self.linear(f"{module}.to_out.0.weight", attended, inner, query_dim)
         del q, k, v, attended
         return result
