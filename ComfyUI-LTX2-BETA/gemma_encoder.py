@@ -7,6 +7,8 @@ embeddings connectors are deliberately a separate, subsequent stage.
 from __future__ import annotations
 
 import ctypes
+import html
+import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -22,6 +24,40 @@ AGGREGATE_INPUT = GEMMA_LAYERS * GEMMA_HIDDEN
 AGGREGATE_KEY = "text_embedding_projection.aggregate_embed.weight"
 VIDEO_PREFIX = "model.diffusion_model.video_embeddings_connector."
 AUDIO_PREFIX = "model.diffusion_model.audio_embeddings_connector."
+
+
+def is_ftfy_available():
+    try:
+        import ftfy  # noqa: F401
+        return True
+    except ImportError:
+        return False
+
+
+_ASCII_PUNCTUATION = str.maketrans({
+    "\u2018": "'", "\u2019": "'", "\u201a": "'", "\u201b": "'",
+    "\u201c": '"', "\u201d": '"', "\u201e": '"', "\u201f": '"',
+    "\u2013": "-", "\u2014": "-", "\u2212": "-",
+    "\u2026": "...", "\u00a0": " ",
+})
+
+
+def basic_clean(text: str) -> str:
+    if not isinstance(text, str):
+        raise TypeError("Prompt must be a string")
+    if is_ftfy_available():
+        import ftfy
+        text = ftfy.fix_text(text)
+    text = html.unescape(html.unescape(text))
+    return text.translate(_ASCII_PUNCTUATION).strip()
+
+
+def whitespace_clean(text: str) -> str:
+    return re.sub(r"\\s+", " ", text).strip()
+
+
+def prompt_clean(text: str) -> str:
+    return whitespace_clean(basic_clean(text))
 
 
 @dataclass
