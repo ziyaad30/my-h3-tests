@@ -190,21 +190,21 @@ def encode_features(handle: LTX2GemmaHandle, prompt: str, output_chunk: int = 64
     minimum = states.amin(dim=(1, 2), keepdim=True)
     maximum = states.amax(dim=(1, 2), keepdim=True)
     normalized = (8.0 * (states - mean) / (maximum - minimum + 1e-6))
-    normalized = normalized.reshape(1, n_tokens.value, AGGREGATE_INPUT).to(torch.bfloat16)
+    normalized = normalized.reshape(1, n_tokens.value, AGGREGATE_INPUT).to(torch.float16)
 
     if not torch.cuda.is_available():
         raise RuntimeError("LTX-2 aggregate projection requires CUDA; CPU fallback is disabled")
     device = torch.device("cuda")
     x = normalized.to(device)
-    output = torch.empty((1, n_tokens.value, GEMMA_HIDDEN), dtype=torch.bfloat16, device="cpu")
+    output = torch.empty((1, n_tokens.value, GEMMA_HIDDEN), dtype=torch.float16, device="cpu")
 
-    # Stream output rows so the 1.44 GB BF16 matrix is never fully resident
+    # Stream output rows so the 1.44 GB aggregate matrix is never fully resident
     # in VRAM. Only a small row chunk is copied from the safetensors file.
     with safe_open(handle.connector_path, framework="pt", device="cpu") as sf:
         weight_slice = sf.get_slice(AGGREGATE_KEY)
         for start in range(0, GEMMA_HIDDEN, output_chunk):
             end = min(start + output_chunk, GEMMA_HIDDEN)
-            weight = weight_slice[start:end].to(device=device, dtype=torch.bfloat16)
+            weight = weight_slice[start:end].to(device=device, dtype=torch.float16)
             with torch.inference_mode():
                 projected = F.linear(x, weight)
             output[:, :, start:end] = projected.to(device="cpu")
