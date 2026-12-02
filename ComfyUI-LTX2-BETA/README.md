@@ -170,3 +170,10 @@ The isolated B8 I2V sampler now caches the checkpoint's projected video and audi
 The Gemma prompt feature node now normalizes common typographic punctuation before tokenization: curly quotation marks and apostrophes become straight ASCII, typographic dashes become hyphens, and ellipses become three periods. HTML entities are decoded twice, optional `ftfy` repair is applied when installed, and repeated whitespace is collapsed. Accented and other meaningful Unicode letters are preserved rather than discarded. The normalization runs inside the Gemma encoder, so ComfyUI's normal upstream node caching remains responsible for deciding whether prompt features need to be recomputed.
 
 The streamed-block profiler retains its millisecond measurements and adds a `MM:SS.mmm` total-time display. Its log is tagged `test=PERF-03`. This update does not change transformer, sampler, audio, video, or denoising calculations. GPU validation remains user-side.
+
+
+## PERF-04 — Eight-token tiled Q3_K/Q5_K projection
+
+The performance branch now selects the tiled Triton Q3_K/Q5_K kernel with `tile_tokens=8` instead of 4. Each program reuses one decoded 256-value quantized weight block across up to eight token vectors. The validated `batched` kernel remains available as a fallback, and the previous tiled setting can be restored by changing `KQUANT_TILE_TOKENS` back to 4 in `quant_linear.py`. The selected kernel and tile size are printed once as `[LTX-2 PERF-04]`.
+
+Benchmark using the same prompt, seed, resolution, duration, steps and image-conditioning workflow as the PERF-03 baseline. Compare the four `[LTX-2 PERF B0]` measurements, especially `forward-enqueue` and total time; the timings include asynchronous CUDA execution accounting and the explicit synchronization/cleanup phase. Record peak VRAM and confirm output quality/audio as well. This is a kernel configuration experiment only: no transformer, sampler, sigma, latent, conditioning, Gemma, VAE or denoising math has changed. If tile size 8 is slower, restore 4; if it errors or causes memory pressure, switch back to the validated 4-token tiled configuration.
