@@ -114,3 +114,14 @@ The streamed AV block now records the audio FFN input, post-AdaLN input, first p
 - Reuses the captured checkpoint gate on both paths to isolate FFN math from AdaLN.
 - Native ComfyUI progress bar advances once per streamed block.
 - Implemented; user-side GPU numerical result is pending.
+
+
+## PERF-06 — Selectable attention backend
+
+The LTX-2 Beta AV Text Connectors node and both distilled AV sampler nodes expose an `attention_backend` selector:
+
+- `Auto`: conservative default; currently resolves to PyTorch SDPA to preserve the validated path.
+- `PyTorch SDPA`: explicitly use PyTorch scaled-dot-product attention.
+- `xFormers`: use ComfyUI's xFormers connector attention and xFormers memory-efficient attention in the streamed AV transformer. Transformer attention Q/K/V are converted to FP16 for the Turing-compatible xFormers kernel and restored to FP32 before the output projection.
+
+The selection is local to the LTX-2 nodes and does not change ComfyUI's global attention setting. The connector node and sampler node each have their own selector. Keep both on `Auto` for the baseline, then select `xFormers` on both for a controlled comparison. An unavailable/incompatible xFormers selection raises an error instead of silently switching backend. No sampler schedule, latent, GGUF weights, or denoising equations were intentionally changed. GPU numerical and speed validation remains pending.
