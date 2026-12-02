@@ -159,3 +159,8 @@ The audio initialization, AV transformer, sigma schedule, velocity-to-X0 convers
 ### B8 I2V correction — ComfyUI LTXAV inpaint parity
 
 The isolated B8 I2V node now follows the ComfyUI LTXAV inpainting path rather than a generic noisy-source trajectory. At each sigma, the model input is `current * noise_mask + clean_source * (1-noise_mask)`; the denoised estimate is blended with the clean source using the same mask; and the Euler update advances the original current latent state. The mask is also patchified exactly as ComfyUI's `LTXAV.process_timestep` does, producing per-video-token timesteps for the streamed transformer and final video output head. Audio timestep handling remains unchanged. The original B8 node and default B7/T2V calls retain their prior scalar-timestep path. Static source verification completed; target-GPU I2V validation remains required.
+
+
+## PERF-02 — Run-local prompt projection reuse
+
+The isolated B8 I2V sampler now caches the checkpoint's projected video and audio caption contexts for the duration of one sampling run. The two prompt-dependent caption projection stacks execute once, then their CUDA-resident outputs are reused for each denoising step. The cache is created inside the sampler, cleared after sampling, and is never shared across prompts or workflow executions. Gemma encoding, AV connector execution, latent patchification, timestep/AdaLN modulation, transformer blocks, and denoising math are unchanged. The sampler prints a `[LTX-2 PERF-02]` line; `prompt_caption_projections=1` confirms the cache was built once. Compare against PERF-01 with the same prompt, seed, resolution and step count. GPU performance and output-quality validation remain user-side.
