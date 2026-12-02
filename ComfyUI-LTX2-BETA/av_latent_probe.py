@@ -41,16 +41,23 @@ def _expand(x, n):
     return x.contiguous()
 
 
-def _make_modulation(w, b, nv, na, t):
-    tv = torch.full((b, 1), float(t), device="cuda", dtype=torch.float32)
-    ta = tv
+def _make_modulation(w, b, nv, na, t, video_timestep_values=None):
+    if video_timestep_values is None:
+        tv = torch.full((b, 1), float(t), device="cuda", dtype=torch.float32)
+    else:
+        tv = video_timestep_values.to(device="cuda", dtype=torch.float32).reshape(b, -1)
+        if tv.shape[1] != nv:
+            raise ValueError(f"Video timestep mask has {tv.shape[1]} tokens; expected {nv}")
+    ta = torch.full((b, 1), float(t), device="cuda", dtype=torch.float32)
+    video_gate_t = ta
+    audio_gate_t = tv.max(dim=1, keepdim=True).values
     m = {
         "video_timestep": _adaln(w, "adaln_single", tv, VIDEO_DIM, 6),
         "audio_timestep": _adaln(w, "audio_adaln_single", ta, AUDIO_DIM, 6),
         "video_cross_scale_shift": _adaln(w, "av_ca_video_scale_shift_adaln_single", tv, VIDEO_DIM, 4),
         "audio_cross_scale_shift": _adaln(w, "av_ca_audio_scale_shift_adaln_single", ta, AUDIO_DIM, 4),
-        "video_cross_gate": _adaln(w, "av_ca_a2v_gate_adaln_single", tv, VIDEO_DIM, 1, 1.0),
-        "audio_cross_gate": _adaln(w, "av_ca_v2a_gate_adaln_single", ta, AUDIO_DIM, 1, 1.0),
+        "video_cross_gate": _adaln(w, "av_ca_a2v_gate_adaln_single", video_gate_t, VIDEO_DIM, 1, 1.0),
+        "audio_cross_gate": _adaln(w, "av_ca_v2a_gate_adaln_single", audio_gate_t, AUDIO_DIM, 1, 1.0),
     }
     for key, n in (("video_timestep",nv),("video_cross_scale_shift",nv),("video_cross_gate",nv),
                    ("audio_timestep",na),("audio_cross_scale_shift",na),("audio_cross_gate",na)):
@@ -73,7 +80,7 @@ def run_b51(checkpoint, video_latent, audio_latent, video_context, audio_context
             timestep, frame_rate, causal_temporal_positioning,
             reference_block=None, reference_capture=None,
             video_ffn_reference_capture=None, final_output_callback=None,
-            progress_callback=None):
+            progress_callback=None, video_timestep_values=None):
     if not torch.cuda.is_available():
         raise RuntimeError("B5.1 requires CUDA; CPU fallback is disabled")
     if not (0 <= block_start < 48 and 1 <= block_count <= 48 and block_start + block_count <= 48):
@@ -119,7 +126,7 @@ def run_b51(checkpoint, video_latent, audio_latent, video_context, audio_context
     actx = F.gelu(actx, approximate="tanh")
     actx = first.global_linear("audio_caption_projection.linear_2.weight", actx, AUDIO_DIM, AUDIO_DIM)
     mask = attention_mask.to("cuda").view(b,1,1,-1).contiguous()
-    modulation = _make_modulation(first, b, nv, na, timestep)
+    modulation = _make_modulation(first, b, nv, na, timestep, video_timestep_values)
 
     # Coordinates are the actual start/end coordinates returned by ComfyUI patchifiers.
     vpe = _rope(vc, VIDEO_DIM, 32, [20,2048,2048])
