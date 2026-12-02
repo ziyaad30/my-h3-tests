@@ -191,3 +191,8 @@ The B8 I2V sampler exposes `cleanup_interval` as an integer input (1–48, defau
 - Gemma aggregate projection and prompt-feature storage use FP16. Connector weights are still loaded from the official BF16 checkpoint and executed in FP16 on the GTX 1650; connector outputs are stored on CPU as FP16.
 - The streamed transformer currently converts prompt contexts to FP32 before AV block execution; transformer math and sampler denoising equations are unchanged.
 - This changes connector context storage dtype, not the underlying checkpoint tensor dtype. GPU validation is pending.
+
+
+## PERF-06 — Disable diagnostic CUDA synchronizations during sampling
+
+The production T2V and I2V samplers now call the streamed AV forward with diagnostic collection disabled. This skips per-block video/audio RMS extraction and audio/video FFN stage-trace RMS extraction, which previously called `.item()` repeatedly and forced CUDA synchronization during every transformer block. Final diagnostic RMS extraction is also skipped in this mode. Direct B5.1 diagnostic-node calls and the B7 final-output diagnostic node retain diagnostic collection by default. No transformer, attention, quantized projection, timestep, sampler, or latent math is changed. The profiler labels the run `test=PERF-06` and reports `diagnostics=off`. GPU runtime and output-quality validation remain user-side.
