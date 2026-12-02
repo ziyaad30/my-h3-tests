@@ -107,8 +107,8 @@ def _run_one_connector(module,features:torch.Tensor,attention_mask:torch.Tensor)
     device=torch.device("cuda")
     # GTX 1650 (sm75) has no BF16 tensor-core support. Keep checkpoint tensors
     # in BF16 on disk/CPU, but execute this connector in FP16 using PyTorch SDPA.
-    # The backend override is attached to this connector's attention modules;
-    # ComfyUI's global attention selection is not modified.
+    # Force PyTorch SDPA only on this connector; ComfyUI's global attention
+    # selection is not modified.
     attention_modules=_configure_turing_attention(module)
     module=module.to(device=device,dtype=torch.float16)
     hidden=features.to(device=device,dtype=torch.float16)
