@@ -140,7 +140,8 @@ def _run_one_connector(module,features:torch.Tensor,attention_mask:torch.Tensor,
     del module
     torch.cuda.synchronize()
     torch.cuda.empty_cache()
-    print(f"[LTX-2 BETA B1.3] Connector attention={"PyTorch SDPA" if attention_backend == "Auto" else attention_backend} | execution=FP16 | mask=FP16 | attention_modules={attention_modules} | output=BF16")
+    backend_label = "PyTorch SDPA" if attention_backend == "Auto" else attention_backend
+    print(f"[LTX-2 BETA B1.3] Connector attention={backend_label} | execution=FP16 | mask=FP16 | attention_modules={attention_modules} | output=BF16")
     return result,result_mask
 
 
