@@ -151,7 +151,7 @@ Adds **LTX-2 Beta: Duration to Frames**. Set duration in seconds and frame rate 
 
 Adds **LTX-2 Beta: Distilled AV Sampler (B8 I2V)** as a separate node and implementation file. The original **Distilled AV Sampler (B8)** source and registration are left unchanged.
 
-Connect the LATENT output of ComfyUI's **LTXVImgToVideoInplace** directly to the new node's **video_latent** input. The node reads the standard ComfyUI `noise_mask` metadata. ComfyUI's LTXVImgToVideoInplace writes `1 - strength` over the encoded image frames; the sampler applies the corresponding masked noisy source trajectory at each sigma and preserves the clean source latent in the denoised estimate. When no mask is present (including bypass), it follows the same text-to-video initialization path as B8.
+Connect the LATENT output of ComfyUI's **LTXVImgToVideoInplace** directly to the new node's **video_latent** input. The node reads the standard ComfyUI `noise_mask` metadata. ComfyUI's LTXVImgToVideoInplace writes `1 - strength` over the encoded image frames. The I2V sampler follows ComfyUI LTXAV inpainting: clean source latent is inserted into preserved positions at model input, the mask is patchified into per-token video timesteps, and the clean source is blended back into the denoised estimate. When no mask is present (including bypass), it follows the same text-to-video initialization path as B8.
 
 The audio initialization, AV transformer, sigma schedule, velocity-to-X0 conversion, Euler update and progress accounting are kept aligned with B8. This implementation is isolated from B8; target-GPU image-to-video validation is pending.
 
