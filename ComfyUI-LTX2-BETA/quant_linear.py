@@ -7,10 +7,11 @@ import torch.nn.functional as F
 
 from .kquant_kernels import _fused_kquant_linear, _fused_kquant_tiled_linear
 
-# Performance branch: benchmark the tiled kernel against the validated batched path.
-# Set to "batched" to restore the original execution path without changing weights.
+# PERF-04: compare 8-token weight reuse with the PERF-01 4-token setting.
+# Set KQUANT_TILE_TOKENS = 4 to restore the previous tiled configuration;
+# set KQUANT_KERNEL = "batched" to use the validated non-tiled fallback.
 KQUANT_KERNEL = "tiled"
-KQUANT_TILE_TOKENS = 4
+KQUANT_TILE_TOKENS = 8
 _KQUANT_KERNEL_REPORTED = False
 
 FORMATS = {"Q3_K": (11, 110), "Q5_K": (13, 176)}
@@ -169,7 +170,7 @@ class LTX2PackedKQuantLinear:
         contiguous_inputs = inputs.contiguous()
         if not _KQUANT_KERNEL_REPORTED:
             tile_label = KQUANT_TILE_TOKENS if KQUANT_KERNEL == "tiled" else "n/a"
-            print(f"[LTX-2 PERF-01] Q3_K/Q5_K kernel={KQUANT_KERNEL} | tile_tokens={tile_label}")
+            print(f"[LTX-2 PERF-04] Q3_K/Q5_K kernel={KQUANT_KERNEL} | tile_tokens={tile_label}")
             _KQUANT_KERNEL_REPORTED = True
         if KQUANT_KERNEL == "tiled":
             _fused_kquant_tiled_linear(
