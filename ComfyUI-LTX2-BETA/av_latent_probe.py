@@ -144,11 +144,17 @@ def run_b51(checkpoint, video_latent, audio_latent, video_context, audio_context
     counts, clear_count, block_ids = {}, 0, []
     block_rms = []
     audio_stage_rms = []
+    block_load_ms = 0.0
+    block_forward_ms = 0.0
+    block_cleanup_ms = 0.0
     pbar = ProgressBar(block_count) if progress_callback is None else None
     with torch.inference_mode():
         for i in range(block_count):
             idx = block_start + i
+            load_started = time.perf_counter()
             bw = GGUFBlockWeights(reader, idx)
+            block_load_ms += (time.perf_counter() - load_started) * 1000.0
+            forward_started = time.perf_counter()
             stage_trace = {"trace_video_ffn": idx >= 45}
             capture = reference_capture if reference_capture is not None and idx == reference_block else None
             video_capture = (
@@ -162,6 +168,7 @@ def run_b51(checkpoint, video_latent, audio_latent, video_context, audio_context
                 ffn_reference_capture=capture,
                 video_ffn_reference_capture=video_capture,
             )
+            block_forward_ms += (time.perf_counter() - forward_started) * 1000.0
             audio_stage_rms.append((idx, stage_trace))
             for kind, count in bw.quant_counts.items():
                 counts[kind] = counts.get(kind, 0) + count
@@ -177,9 +184,11 @@ def run_b51(checkpoint, video_latent, audio_latent, video_context, audio_context
                 progress_callback(idx)
             del bw
             if (i + 1) % blocks_per_chunk == 0 or i + 1 == block_count:
+                cleanup_started = time.perf_counter()
                 torch.cuda.synchronize()
                 gc.collect()
                 torch.cuda.empty_cache()
+                block_cleanup_ms += (time.perf_counter() - cleanup_started) * 1000.0
                 clear_count += 1
 
     torch.cuda.synchronize()
@@ -234,11 +243,12 @@ def run_b51(checkpoint, video_latent, audio_latent, video_context, audio_context
         ],
         f"VIDEO OUTPUT: {tuple(vo.shape)} | finite=True | RMS={vo.square().mean().sqrt().item():.7g}",
         f"AUDIO OUTPUT: {tuple(ao.shape)} | finite=True | RMS={ao.square().mean().sqrt().item():.7g}",
+        f"PROFILE B0 | block-load={block_load_ms:.1f} ms | forward-enqueue={block_forward_ms:.1f} ms | sync+GC+cache={block_cleanup_ms:.1f} ms",
         f"TOTAL B5.1 TIME: {elapsed:.3f} ms | CUDA PEAK ALLOCATED: {peak:.1f} MiB",
         "RESULT: EXECUTED | target-GPU numerical validation pending",
         "SCOPE: real ComfyUI LATENT inputs and checkpoint patchify/AdaLN/caption/block weights; no sampler, final output projection, VAE decode or generation.",
     ])
-    print(f"[LTX-2 BETA B5.1] blocks={len(block_ids)} | video={nv} | audio={na} | t={timestep:.4f} | total={elapsed:.1f}ms")
+    print(f"[LTX-2 PERF B0] blocks={len(block_ids)} | load={block_load_ms:.0f}ms | forward-enqueue={block_forward_ms:.0f}ms | sync+GC+cache={block_cleanup_ms:.0f}ms | total={elapsed:.0f}ms | test=PERF-01")
     del reader, vctx, actx, mask, modulation, vo, ao, vpe, ape, vcross, across
     gc.collect()
     torch.cuda.empty_cache()
