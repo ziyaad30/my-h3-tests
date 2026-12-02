@@ -182,3 +182,14 @@ Benchmark using the same prompt, seed, resolution, duration, steps and image-con
 ## PERF-05 — User-selectable streamed-block cleanup interval
 
 The B8 I2V sampler exposes `cleanup_interval` as an integer input (1–48, default 1). This controls how often the streamed transformer loop performs its existing CUDA synchronization, Python garbage collection, and CUDA allocator cache clear. For example, 1 cleans after every block, 2 after every two blocks, and 48 once after the full 48-block pass. The final partial interval is always cleaned. Keep 1 as the safe baseline; compare 2, 4, 8, 16, and 48 while monitoring peak VRAM and generation stability. This changes cleanup cadence only; transformer math, quantized kernels, and sampler schedule are unchanged.
+
+
+## PERF-06 — Selectable attention backend
+
+The AV Text Connectors node and both distilled AV sampler nodes expose an `attention_backend` selector:
+
+- `Auto`: conservative default; currently resolves to PyTorch SDPA to preserve the validated path.
+- `PyTorch SDPA`: explicitly use PyTorch scaled-dot-product attention.
+- `xFormers`: use ComfyUI's xFormers connector attention and xFormers memory-efficient attention in the streamed AV transformer. Transformer attention Q/K/V are converted to FP16 for the Turing-compatible xFormers kernel and restored to FP32 before the output projection.
+
+The selection is local to these LTX-2 nodes and does not change ComfyUI's global attention setting. The connector node and sampler node each have their own selector. Keep both on `Auto` for the baseline, then select `xFormers` on both for a controlled comparison. An unavailable/incompatible xFormers selection raises an error instead of silently switching backend. No sampler schedule, latent, GGUF weights, or denoising equations were intentionally changed. GPU numerical and speed validation remains pending.
