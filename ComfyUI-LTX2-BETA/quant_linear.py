@@ -11,6 +11,7 @@ from .kquant_kernels import _fused_kquant_linear, _fused_kquant_tiled_linear
 # Set to "batched" to restore the original execution path without changing weights.
 KQUANT_KERNEL = "tiled"
 KQUANT_TILE_TOKENS = 4
+_KQUANT_KERNEL_REPORTED = False
 
 FORMATS = {"Q3_K": (11, 110), "Q5_K": (13, 176)}
 DENSE_TYPES = {0: ("F32", np.dtype("<f4"), torch.float32),
@@ -157,6 +158,7 @@ class LTX2PackedKQuantLinear:
         return layer
 
     def __call__(self, inputs, bias=None):
+        global _KQUANT_KERNEL_REPORTED
         if not isinstance(inputs, torch.Tensor) or inputs.device.type != "cuda" or inputs.dtype != torch.float32:
             raise TypeError("Inputs must be CUDA float32")
         if inputs.ndim != 2 or inputs.shape[1] != self.in_features:
@@ -165,6 +167,10 @@ class LTX2PackedKQuantLinear:
             raise ValueError("At least one input token is required")
         output = torch.empty((inputs.shape[0], self.out_features), device=inputs.device, dtype=torch.float32)
         contiguous_inputs = inputs.contiguous()
+        if not _KQUANT_KERNEL_REPORTED:
+            tile_label = KQUANT_TILE_TOKENS if KQUANT_KERNEL == "tiled" else "n/a"
+            print(f"[LTX-2 PERF-01] Q3_K/Q5_K kernel={KQUANT_KERNEL} | tile_tokens={tile_label}")
+            _KQUANT_KERNEL_REPORTED = True
         if KQUANT_KERNEL == "tiled":
             _fused_kquant_tiled_linear(
                 self.packed_weights, contiguous_inputs, output, self.out_features,
