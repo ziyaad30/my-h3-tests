@@ -5,7 +5,7 @@ Clean ComfyUI custom-node package for ltx-2-19b-distilled-Q3_K_S.gguf.
 ## Current implementation
 
 1. **Gemma GGUF Loader** loads Gemma3 through the custom llama-cpp-python build and validates the distilled checkpoint inventory.
-2. **Gemma Prompt Features** captures all 49 Gemma states, applies the verified 19B V1 normalization, and streams the BF16 aggregate projection in CUDA row chunks.
+2. **Gemma Prompt Features** captures all 49 Gemma states, applies the verified 19B V1 normalization, and streams the aggregate projection in FP16 CUDA row chunks and returns FP16 prompt features.
 3. **AV Text Connectors** uses ComfyUI's official 2-block Embeddings1DConnector implementation. It strictly validates each modality's 29 tensor names, shapes and BF16 dtype, then runs video and audio sequentially and returns separate FP16 contexts and a binary attention mask. As in the reference Lightricks processor, invalid/padded output positions are explicitly zeroed with that mask.
 4. **Build CONDITIONING** concatenates video and audio contexts on the final feature axis and returns standard ComfyUI `CONDITIONING`: `[[context, {"attention_mask": mask}]]`.
 
@@ -188,6 +188,6 @@ The B8 I2V sampler exposes `cleanup_interval` as an integer input (1–48, defau
 
 - Removed the experimental xFormers backend and its UI selectors from the AV connector, T2V sampler and I2V sampler.
 - Connector attention is again fixed to ComfyUI PyTorch SDPA. The streamed AV transformer uses PyTorch SDPA.
-- Connector weights are still loaded from the official BF16 checkpoint and executed in FP16 on the GTX 1650. Connector outputs are now stored on CPU as FP16 rather than BF16.
-- The streamed transformer currently converts those context tensors to FP32 before AV block execution; transformer math and sampler denoising equations are unchanged.
+- Gemma aggregate projection and prompt-feature storage use FP16. Connector weights are still loaded from the official BF16 checkpoint and executed in FP16 on the GTX 1650; connector outputs are stored on CPU as FP16.
+- The streamed transformer currently converts prompt contexts to FP32 before AV block execution; transformer math and sampler denoising equations are unchanged.
 - This changes connector context storage dtype, not the underlying checkpoint tensor dtype. GPU validation is pending.
