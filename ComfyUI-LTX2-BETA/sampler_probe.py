@@ -90,7 +90,7 @@ def _euler_step(sample, denoised, sigma, sigma_next):
 
 
 def run_b8(checkpoint, video_template, audio_template, video_context, audio_context,
-           attention_mask, seed, steps, frame_rate, causal_temporal_positioning):
+           attention_mask, seed, steps, frame_rate, causal_temporal_positioning, attention_backend="Auto"):
     if not torch.cuda.is_available():
         raise RuntimeError("B8 requires CUDA; CPU fallback is disabled")
     if video_template["samples"].shape[0] != audio_template["samples"].shape[0]:
@@ -113,7 +113,7 @@ def run_b8(checkpoint, video_template, audio_template, video_context, audio_cont
         video_velocity, audio_velocity, _ = run_b7(
             checkpoint, video, audio, video_context, audio_context, attention_mask,
             sigma, frame_rate, causal_temporal_positioning, quiet=True,
-            progress_callback=update_block_progress,
+            progress_callback=update_block_progress, attention_backend=attention_backend,
         )
 
         # B7 returns the transformer's raw velocity prediction, not x0.
@@ -170,6 +170,7 @@ class LTX2AVDistilledSampler:
             "steps": ("INT", {"min": 1, "max": 50}),
             "frame_rate": ("FLOAT", {"default": 24.0, "min": 1.0, "max": 120.0, "step": 0.1}),
             "causal_temporal_positioning": ("BOOLEAN", {"default": False}),
+            "attention_backend": (["Auto", "PyTorch SDPA", "xFormers"],),
         }}
 
     RETURN_TYPES = ("LATENT", "LATENT", "STRING")
@@ -180,12 +181,12 @@ class LTX2AVDistilledSampler:
 
     def sample(self, checkpoint, video_latent_template, audio_latent_template,
                video_context, audio_context, attention_mask, seed, steps, frame_rate,
-               causal_temporal_positioning):
+               causal_temporal_positioning, attention_backend):
         if checkpoint.startswith("<no GGUF"):
             raise RuntimeError("B8 could not find a GGUF checkpoint in diffusion_models.")
         video, audio, report = run_b8(
             checkpoint, video_latent_template, audio_latent_template,
             video_context, audio_context, attention_mask, seed, steps, frame_rate,
-            causal_temporal_positioning,
+            causal_temporal_positioning, attention_backend=attention_backend,
         )
         return {"ui": {"text": [report]}, "result": (video, audio, report)}
