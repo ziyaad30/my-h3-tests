@@ -87,7 +87,7 @@ def run_b51(checkpoint, video_latent, audio_latent, video_context, audio_context
             timestep, frame_rate, causal_temporal_positioning,
             reference_block=None, reference_capture=None,
             video_ffn_reference_capture=None, final_output_callback=None,
-            progress_callback=None, video_timestep_values=None, prompt_cache=None):
+            progress_callback=None, video_timestep_values=None, prompt_cache=None, attention_backend="Auto"):
     if not torch.cuda.is_available():
         raise RuntimeError("B5.1 requires CUDA; CPU fallback is disabled")
     if not (0 <= block_start < 48 and 1 <= block_count <= 48 and block_start + block_count <= 48):
@@ -117,7 +117,7 @@ def run_b51(checkpoint, video_latent, audio_latent, video_context, audio_context
         raise ValueError(f"Expected 128-wide patches, got video={vt.shape[-1]} audio={at.shape[-1]}")
 
     # One GGUF matrix at a time; only the currently executing block is resident.
-    first = GGUFBlockWeights(reader, block_start)
+    first = GGUFBlockWeights(reader, block_start, attention_backend=attention_backend)
     ffn_shape_report = "; ".join(
         f"{name}: proj GGUF {list(shapes[0])}, out GGUF {list(shapes[1])}"
         for name, shapes in sorted(first.ffn_shapes.items())
@@ -152,6 +152,8 @@ def run_b51(checkpoint, video_latent, audio_latent, video_context, audio_context
     mask = attention_mask.to("cuda").view(b,1,1,-1).contiguous()
     modulation = _make_modulation(first, b, nv, na, timestep, video_timestep_values)
 
+    print(f"[LTX-2 PERF-06] transformer_attention={"PyTorch SDPA" if attention_backend == "Auto" else attention_backend}")
+
     # Coordinates are the actual start/end coordinates returned by ComfyUI patchifiers.
     vpe = _rope(vc, VIDEO_DIM, 32, [20,2048,2048])
     ape = _rope(ac, AUDIO_DIM, 32, [20])
@@ -176,7 +178,7 @@ def run_b51(checkpoint, video_latent, audio_latent, video_context, audio_context
         for i in range(block_count):
             idx = block_start + i
             load_started = time.perf_counter()
-            bw = GGUFBlockWeights(reader, idx)
+            bw = GGUFBlockWeights(reader, idx, attention_backend=attention_backend)
             block_load_ms += (time.perf_counter() - load_started) * 1000.0
             forward_started = time.perf_counter()
             stage_trace = {"trace_video_ffn": idx >= 45}
