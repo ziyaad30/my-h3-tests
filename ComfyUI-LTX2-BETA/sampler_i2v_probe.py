@@ -111,7 +111,7 @@ def run_b8_i2v(checkpoint, video_template, audio_template, video_context,
             quiet=True, progress_callback=update_block_progress,
             video_timestep_values=video_timestep_values,
             prompt_cache=prompt_cache,
-            cleanup_interval=cleanup_interval, attention_backend=attention_backend, attention_backend=attention_backend,
+            cleanup_interval=cleanup_interval, attention_backend=attention_backend,
         )
 
         video_x0 = _velocity_to_denoised(
@@ -208,6 +208,6 @@ class LTX2AVDistilledImageToVideoSampler:
         video, audio, report = run_b8_i2v(
             checkpoint, video_latent, audio_latent, video_context, audio_context,
             attention_mask, seed, steps, frame_rate, causal_temporal_positioning,
-            cleanup_interval=cleanup_interval,
+            cleanup_interval=cleanup_interval, attention_backend=attention_backend,
         )
         return {"ui": {"text": [report]}, "result": (video, audio, report)}
