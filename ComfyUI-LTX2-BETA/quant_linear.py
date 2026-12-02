@@ -5,9 +5,9 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 
-# PERF-07 defaults to a genuine PyTorch CUDA implementation. Triton is imported
-# lazily only if a user explicitly selects one of the retained Triton backends.
-KQUANT_KERNEL = "torch"
+# PERF-08 restores the validated Triton tiled backend as the default.
+# The pure PyTorch backend remains available for explicit comparison only.
+KQUANT_KERNEL = "tiled"
 KQUANT_TILE_TOKENS = 8
 KQUANT_TORCH_ROW_CHUNK = 16
 _KQUANT_KERNEL_REPORTED = False
@@ -174,7 +174,7 @@ class LTX2PackedKQuantLinear:
                 )
             else:
                 tile_label = KQUANT_TILE_TOKENS if KQUANT_KERNEL == "tiled" else "n/a"
-                print(f"[LTX-2 PERF-07] Q3_K/Q5_K kernel={KQUANT_KERNEL} | tile_tokens={tile_label}")
+                print(f"[LTX-2 PERF-08] Q3_K/Q5_K kernel={KQUANT_KERNEL} | tile_tokens={tile_label}")
             _KQUANT_KERNEL_REPORTED = True
         if KQUANT_KERNEL == "torch":
             from .torch_kquant import torch_kquant_linear
