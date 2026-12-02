@@ -6,10 +6,10 @@ Clean ComfyUI custom-node package for ltx-2-19b-distilled-Q3_K_S.gguf.
 
 1. **Gemma GGUF Loader** loads Gemma3 through the custom llama-cpp-python build and validates the distilled checkpoint inventory.
 2. **Gemma Prompt Features** captures all 49 Gemma states, applies the verified 19B V1 normalization, and streams the BF16 aggregate projection in CUDA row chunks.
-3. **AV Text Connectors** uses ComfyUI's official 2-block Embeddings1DConnector implementation. It strictly validates each modality's 29 tensor names, shapes and BF16 dtype, then runs video and audio sequentially and returns separate BF16 contexts and a binary attention mask. As in the reference Lightricks processor, invalid/padded output positions are explicitly zeroed with that mask.
+3. **AV Text Connectors** uses ComfyUI's official 2-block Embeddings1DConnector implementation. It strictly validates each modality's 29 tensor names, shapes and BF16 dtype, then runs video and audio sequentially and returns separate FP16 contexts and a binary attention mask. As in the reference Lightricks processor, invalid/padded output positions are explicitly zeroed with that mask.
 4. **Build CONDITIONING** concatenates video and audio contexts on the final feature axis and returns standard ComfyUI `CONDITIONING`: `[[context, {"attention_mask": mask}]]`.
 
-The connector stage uses ComfyUI's own attention, FFN, RMSNorm, RoPE and learned-register implementation. On GTX 1650 / sm75, connector execution is FP16 with local PyTorch SDPA; checkpoint weights and CPU outputs remain BF16. Only one modality connector is placed on CUDA at a time. CUDA is required; there is no CPU inference fallback.
+The connector stage uses ComfyUI's own attention, FFN, RMSNorm, RoPE and learned-register implementation. On GTX 1650 / sm75, connector execution is FP16 with PyTorch SDPA; checkpoint weights remain in their original BF16 format, while CPU context outputs are stored as FP16. Only one modality connector is placed on CUDA at a time. CUDA is required; there is no CPU inference fallback.
 
 ## Workflow
 
@@ -184,12 +184,10 @@ Benchmark using the same prompt, seed, resolution, duration, steps and image-con
 The B8 I2V sampler exposes `cleanup_interval` as an integer input (1–48, default 1). This controls how often the streamed transformer loop performs its existing CUDA synchronization, Python garbage collection, and CUDA allocator cache clear. For example, 1 cleans after every block, 2 after every two blocks, and 48 once after the full 48-block pass. The final partial interval is always cleaned. Keep 1 as the safe baseline; compare 2, 4, 8, 16, and 48 while monitoring peak VRAM and generation stability. This changes cleanup cadence only; transformer math, quantized kernels, and sampler schedule are unchanged.
 
 
-## PERF-06 — Selectable attention backend
+## PERF-06 — Restore SDPA-only attention and FP16 connector contexts
 
-The AV Text Connectors node and both distilled AV sampler nodes expose an `attention_backend` selector:
-
-- `Auto`: conservative default; currently resolves to PyTorch SDPA to preserve the validated path.
-- `PyTorch SDPA`: explicitly use PyTorch scaled-dot-product attention.
-- `xFormers`: use ComfyUI's xFormers connector attention and xFormers memory-efficient attention in the streamed AV transformer. Transformer attention Q/K/V are converted to FP16 for the Turing-compatible xFormers kernel and restored to FP32 before the output projection.
-
-The selection is local to these LTX-2 nodes and does not change ComfyUI's global attention setting. The connector node and sampler node each have their own selector. Keep both on `Auto` for the baseline, then select `xFormers` on both for a controlled comparison. An unavailable/incompatible xFormers selection raises an error instead of silently switching backend. No sampler schedule, latent, GGUF weights, or denoising equations were intentionally changed. GPU numerical and speed validation remains pending.
+- Removed the experimental xFormers backend and its UI selectors from the AV connector, T2V sampler and I2V sampler.
+- Connector attention is again fixed to ComfyUI PyTorch SDPA. The streamed AV transformer uses PyTorch SDPA.
+- Connector weights are still loaded from the official BF16 checkpoint and executed in FP16 on the GTX 1650. Connector outputs are now stored on CPU as FP16 rather than BF16.
+- The streamed transformer currently converts those context tensors to FP32 before AV block execution; transformer math and sampler denoising equations are unchanged.
+- This changes connector context storage dtype, not the underlying checkpoint tensor dtype. GPU validation is pending.
