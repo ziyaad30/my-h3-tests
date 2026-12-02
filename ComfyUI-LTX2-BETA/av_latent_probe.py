@@ -152,7 +152,8 @@ def run_b51(checkpoint, video_latent, audio_latent, video_context, audio_context
     mask = attention_mask.to("cuda").view(b,1,1,-1).contiguous()
     modulation = _make_modulation(first, b, nv, na, timestep, video_timestep_values)
 
-    print(f"[LTX-2 PERF-06] transformer_attention={"PyTorch SDPA" if attention_backend == "Auto" else attention_backend}")
+    backend_label = "PyTorch SDPA" if attention_backend == "Auto" else attention_backend
+    print(f"[LTX-2 PERF-06] transformer_attention={backend_label}")
 
     # Coordinates are the actual start/end coordinates returned by ComfyUI patchifiers.
     vpe = _rope(vc, VIDEO_DIM, 32, [20,2048,2048])
