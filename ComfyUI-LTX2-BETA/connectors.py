@@ -133,9 +133,10 @@ def _run_one_connector(module,features:torch.Tensor,attention_mask:torch.Tensor)
     result=encoded.to(device="cpu",dtype=torch.float16).contiguous()
     result_mask=binary_mask.to(device="cpu").contiguous()
     del hidden,encoded,connector_mask,binary_mask
-    module=module.to(device="cpu",dtype=torch.bfloat16)
-    del module
+    # The connector is reloaded from the CPU checkpoint for the next modality.
+    # Do not copy all weights back to CPU: release this GPU instance instead.
     torch.cuda.synchronize()
+    del module
     torch.cuda.empty_cache()
     print(f"[LTX-2 BETA B1.3] Connector attention=PyTorch SDPA | execution=FP16 | mask=FP16 | attention_modules={attention_modules} | output=FP16")
     return result,result_mask
