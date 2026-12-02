@@ -5,13 +5,11 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 
-from .kquant_kernels import _fused_kquant_linear, _fused_kquant_tiled_linear
-
-# PERF-04: compare 8-token weight reuse with the PERF-01 4-token setting.
-# Set KQUANT_TILE_TOKENS = 4 to restore the previous tiled configuration;
-# set KQUANT_KERNEL = "batched" to use the validated non-tiled fallback.
-KQUANT_KERNEL = "tiled"
+# PERF-07 defaults to a genuine PyTorch CUDA implementation. Triton is imported
+# lazily only if a user explicitly selects one of the retained Triton backends.
+KQUANT_KERNEL = "torch"
 KQUANT_TILE_TOKENS = 8
+KQUANT_TORCH_ROW_CHUNK = 16
 _KQUANT_KERNEL_REPORTED = False
 
 FORMATS = {"Q3_K": (11, 110), "Q5_K": (13, 176)}
@@ -169,20 +167,35 @@ class LTX2PackedKQuantLinear:
         output = torch.empty((inputs.shape[0], self.out_features), device=inputs.device, dtype=torch.float32)
         contiguous_inputs = inputs.contiguous()
         if not _KQUANT_KERNEL_REPORTED:
-            tile_label = KQUANT_TILE_TOKENS if KQUANT_KERNEL == "tiled" else "n/a"
-            print(f"[LTX-2 PERF-04] Q3_K/Q5_K kernel={KQUANT_KERNEL} | tile_tokens={tile_label}")
+            if KQUANT_KERNEL == "torch":
+                print(
+                    f"[LTX-2 PERF-07] Q3_K/Q5_K kernel=PyTorch CUDA | "
+                    f"row_chunk={KQUANT_TORCH_ROW_CHUNK} | Triton=off"
+                )
+            else:
+                tile_label = KQUANT_TILE_TOKENS if KQUANT_KERNEL == "tiled" else "n/a"
+                print(f"[LTX-2 PERF-07] Q3_K/Q5_K kernel={KQUANT_KERNEL} | tile_tokens={tile_label}")
             _KQUANT_KERNEL_REPORTED = True
-        if KQUANT_KERNEL == "tiled":
-            _fused_kquant_tiled_linear(
+        if KQUANT_KERNEL == "torch":
+            from .torch_kquant import torch_kquant_linear
+            torch_kquant_linear(
                 self.packed_weights, contiguous_inputs, output, self.out_features,
                 self.in_features, self.blocks_per_row, self.quant_kind,
-                self.block_bytes, tile_tokens=KQUANT_TILE_TOKENS,
+                self.block_bytes, row_chunk=KQUANT_TORCH_ROW_CHUNK,
             )
-        elif KQUANT_KERNEL == "batched":
-            _fused_kquant_linear(
-                self.packed_weights, contiguous_inputs, output, self.out_features,
-                self.in_features, self.blocks_per_row, self.quant_kind, self.block_bytes
-            )
+        elif KQUANT_KERNEL in ("tiled", "batched"):
+            from .kquant_kernels import _fused_kquant_linear, _fused_kquant_tiled_linear
+            if KQUANT_KERNEL == "tiled":
+                _fused_kquant_tiled_linear(
+                    self.packed_weights, contiguous_inputs, output, self.out_features,
+                    self.in_features, self.blocks_per_row, self.quant_kind,
+                    self.block_bytes, tile_tokens=KQUANT_TILE_TOKENS,
+                )
+            else:
+                _fused_kquant_linear(
+                    self.packed_weights, contiguous_inputs, output, self.out_features,
+                    self.in_features, self.blocks_per_row, self.quant_kind, self.block_bytes
+                )
         else:
             raise RuntimeError(f"Unknown KQUANT_KERNEL setting: {KQUANT_KERNEL!r}")
         if bias is not None:
