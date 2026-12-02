@@ -60,7 +60,7 @@ def _final_stream(weights, hidden, prefix, table_name, projection_name, width, t
 def run_b7(checkpoint, video_latent, audio_latent, video_context, audio_context,
            attention_mask, timestep, frame_rate, causal_temporal_positioning, quiet=False,
            progress_callback=None, video_timestep_values=None, prompt_cache=None,
-           cleanup_interval=1):
+           cleanup_interval=1, collect_diagnostics=True):
     from .av_latent_probe import run_b51
 
     outputs = {}
@@ -124,7 +124,7 @@ def run_b7(checkpoint, video_latent, audio_latent, video_context, audio_context,
         attention_mask, 0, 48, cleanup_interval, timestep, frame_rate,
         causal_temporal_positioning, final_output_callback=finish,
         progress_callback=progress_callback, video_timestep_values=video_timestep_values,
-        prompt_cache=prompt_cache,
+        prompt_cache=prompt_cache, collect_diagnostics=collect_diagnostics,
     )
     report = "\n".join([
         "TEST B7 | final AV output projections + latent unpatchification",
