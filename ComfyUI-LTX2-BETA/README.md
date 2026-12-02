@@ -154,3 +154,8 @@ Adds **LTX-2 Beta: Distilled AV Sampler (B8 I2V)** as a separate node and implem
 Connect the LATENT output of ComfyUI's **LTXVImgToVideoInplace** directly to the new node's **video_latent** input. The node reads the standard ComfyUI `noise_mask` metadata. ComfyUI's LTXVImgToVideoInplace writes `1 - strength` over the encoded image frames; the sampler applies the corresponding masked noisy source trajectory at each sigma and preserves the clean source latent in the denoised estimate. When no mask is present (including bypass), it follows the same text-to-video initialization path as B8.
 
 The audio initialization, AV transformer, sigma schedule, velocity-to-X0 conversion, Euler update and progress accounting are kept aligned with B8. This implementation is isolated from B8; target-GPU image-to-video validation is pending.
+
+
+### B8 I2V correction — ComfyUI LTXAV inpaint parity
+
+The isolated B8 I2V node now follows the ComfyUI LTXAV inpainting path rather than a generic noisy-source trajectory. At each sigma, the model input is `current * noise_mask + clean_source * (1-noise_mask)`; the denoised estimate is blended with the clean source using the same mask; and the Euler update advances the original current latent state. The mask is also patchified exactly as ComfyUI's `LTXAV.process_timestep` does, producing per-video-token timesteps for the streamed transformer and final video output head. Audio timestep handling remains unchanged. The original B8 node and default B7/T2V calls retain their prior scalar-timestep path. Static source verification completed; target-GPU I2V validation remains required.
