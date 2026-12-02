@@ -5,7 +5,12 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 
-from .kquant_kernels import _fused_kquant_linear
+from .kquant_kernels import _fused_kquant_linear, _fused_kquant_tiled_linear
+
+# Performance branch: benchmark the tiled kernel against the validated batched path.
+# Set to "batched" to restore the original execution path without changing weights.
+KQUANT_KERNEL = "tiled"
+KQUANT_TILE_TOKENS = 4
 
 FORMATS = {"Q3_K": (11, 110), "Q5_K": (13, 176)}
 DENSE_TYPES = {0: ("F32", np.dtype("<f4"), torch.float32),
@@ -159,10 +164,20 @@ class LTX2PackedKQuantLinear:
         if inputs.shape[0] < 1:
             raise ValueError("At least one input token is required")
         output = torch.empty((inputs.shape[0], self.out_features), device=inputs.device, dtype=torch.float32)
-        _fused_kquant_linear(
-            self.packed_weights, inputs.contiguous(), output, self.out_features,
-            self.in_features, self.blocks_per_row, self.quant_kind, self.block_bytes
-        )
+        contiguous_inputs = inputs.contiguous()
+        if KQUANT_KERNEL == "tiled":
+            _fused_kquant_tiled_linear(
+                self.packed_weights, contiguous_inputs, output, self.out_features,
+                self.in_features, self.blocks_per_row, self.quant_kind,
+                self.block_bytes, tile_tokens=KQUANT_TILE_TOKENS,
+            )
+        elif KQUANT_KERNEL == "batched":
+            _fused_kquant_linear(
+                self.packed_weights, contiguous_inputs, output, self.out_features,
+                self.in_features, self.blocks_per_row, self.quant_kind, self.block_bytes
+            )
+        else:
+            raise RuntimeError(f"Unknown KQUANT_KERNEL setting: {KQUANT_KERNEL!r}")
         if bias is not None:
             b = torch.as_tensor(bias, device=output.device, dtype=torch.float32)
             if b.shape != (self.out_features,):
