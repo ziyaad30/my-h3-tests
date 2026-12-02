@@ -145,6 +145,10 @@ def encode_features(handle: LTX2GemmaHandle, prompt: str, output_chunk: int = 64
     if output_chunk < 1:
         raise ValueError("Output chunk must be at least 1")
 
+    prompt = prompt_clean(prompt)
+    if not prompt:
+        raise ValueError("Prompt is empty after cleaning")
+
     llm = handle.llm
     tokens = llm.tokenize(prompt.encode("utf-8"), add_bos=True)
     if not tokens:
