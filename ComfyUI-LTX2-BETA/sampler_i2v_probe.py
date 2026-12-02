@@ -111,7 +111,7 @@ def run_b8_i2v(checkpoint, video_template, audio_template, video_context,
             quiet=True, progress_callback=update_block_progress,
             video_timestep_values=video_timestep_values,
             prompt_cache=prompt_cache,
-            cleanup_interval=cleanup_interval,
+            cleanup_interval=cleanup_interval, collect_diagnostics=False,
         )
 
         video_x0 = _velocity_to_denoised(
