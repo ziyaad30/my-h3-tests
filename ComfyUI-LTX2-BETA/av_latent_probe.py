@@ -80,7 +80,7 @@ def run_b51(checkpoint, video_latent, audio_latent, video_context, audio_context
             timestep, frame_rate, causal_temporal_positioning,
             reference_block=None, reference_capture=None,
             video_ffn_reference_capture=None, final_output_callback=None,
-            progress_callback=None, video_timestep_values=None):
+            progress_callback=None, video_timestep_values=None, prompt_cache=None):
     if not torch.cuda.is_available():
         raise RuntimeError("B5.1 requires CUDA; CPU fallback is disabled")
     if not (0 <= block_start < 48 and 1 <= block_count <= 48 and block_start + block_count <= 48):
@@ -117,14 +117,31 @@ def run_b51(checkpoint, video_latent, audio_latent, video_context, audio_context
     )
     video = first.global_linear("patchify_proj.weight", vt, 128, VIDEO_DIM)
     audio = first.global_linear("audio_patchify_proj.weight", at, 128, AUDIO_DIM)
-    vctx = video_context.to("cuda", torch.float32).contiguous()
-    actx = audio_context.to("cuda", torch.float32).contiguous()
-    vctx = first.global_linear("caption_projection.linear_1.weight", vctx, CAPTION_DIM, VIDEO_DIM)
-    vctx = F.gelu(vctx, approximate="tanh")
-    vctx = first.global_linear("caption_projection.linear_2.weight", vctx, VIDEO_DIM, VIDEO_DIM)
-    actx = first.global_linear("audio_caption_projection.linear_1.weight", actx, CAPTION_DIM, AUDIO_DIM)
-    actx = F.gelu(actx, approximate="tanh")
-    actx = first.global_linear("audio_caption_projection.linear_2.weight", actx, AUDIO_DIM, AUDIO_DIM)
+    # Prompt projections are invariant across denoising steps. The sampler passes
+    # a run-local cache; diagnostic callers omit it and retain the original behavior.
+    cached_text = prompt_cache is not None and "video_context" in prompt_cache
+    if cached_text:
+        vctx = prompt_cache["video_context"]
+        actx = prompt_cache["audio_context"]
+        expected_video = (b, video_context.shape[1], VIDEO_DIM)
+        expected_audio = (b, audio_context.shape[1], AUDIO_DIM)
+        if tuple(vctx.shape) != expected_video or tuple(actx.shape) != expected_audio:
+            raise ValueError("Cached projected prompt context shape does not match current conditioning")
+        if vctx.device.type != "cuda" or actx.device.type != "cuda":
+            raise ValueError("Cached projected prompt contexts must remain on CUDA")
+    else:
+        vctx = video_context.to("cuda", torch.float32).contiguous()
+        actx = audio_context.to("cuda", torch.float32).contiguous()
+        vctx = first.global_linear("caption_projection.linear_1.weight", vctx, CAPTION_DIM, VIDEO_DIM)
+        vctx = F.gelu(vctx, approximate="tanh")
+        vctx = first.global_linear("caption_projection.linear_2.weight", vctx, VIDEO_DIM, VIDEO_DIM)
+        actx = first.global_linear("audio_caption_projection.linear_1.weight", actx, CAPTION_DIM, AUDIO_DIM)
+        actx = F.gelu(actx, approximate="tanh")
+        actx = first.global_linear("audio_caption_projection.linear_2.weight", actx, AUDIO_DIM, AUDIO_DIM)
+        if prompt_cache is not None:
+            prompt_cache["video_context"] = vctx
+            prompt_cache["audio_context"] = actx
+            prompt_cache["projection_builds"] = prompt_cache.get("projection_builds", 0) + 1
     mask = attention_mask.to("cuda").view(b,1,1,-1).contiguous()
     modulation = _make_modulation(first, b, nv, na, timestep, video_timestep_values)
 
