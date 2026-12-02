@@ -133,11 +133,9 @@ def _run_one_connector(module,features:torch.Tensor,attention_mask:torch.Tensor)
     result=encoded.to(device="cpu",dtype=torch.float16).contiguous()
     result_mask=binary_mask.to(device="cpu").contiguous()
     del hidden,encoded,connector_mask,binary_mask
-    # The connector is reloaded from the CPU checkpoint for the next modality.
-    # Do not copy all weights back to CPU: release this GPU instance instead.
+    # Synchronize here so asynchronous connector-kernel errors surface before
+    # control returns to the caller. The caller then releases the GPU module.
     torch.cuda.synchronize()
-    del module
-    torch.cuda.empty_cache()
     print(f"[LTX-2 BETA B1.3] Connector attention=PyTorch SDPA | execution=FP16 | mask=FP16 | attention_modules={attention_modules} | output=FP16")
     return result,result_mask
 
@@ -155,6 +153,10 @@ def encode_av_contexts(gemma_handle,features:torch.Tensor,attention_mask:torch.T
     for modality,prefix in (("video",VIDEO_PREFIX),("audio",AUDIO_PREFIX)):
         module=_load_one_connector(gemma_handle.connector_path,prefix)
         context,mask=_run_one_connector(module,features,attention_mask)
+        # The next modality is loaded from the CPU checkpoint, so discard this
+        # connector instance on GPU rather than copying its weights back to CPU.
+        del module
+        torch.cuda.empty_cache()
         outputs.append(context)
         masks.append(mask)
         print(f"[LTX-2 BETA B1.3] {modality} connector | input={tuple(features.shape)} | output={tuple(context.shape)} | dtype={context.dtype} | finite=True")
