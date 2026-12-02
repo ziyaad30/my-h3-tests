@@ -90,7 +90,7 @@ def _euler_step(sample, denoised, sigma, sigma_next):
 
 
 def run_b8(checkpoint, video_template, audio_template, video_context, audio_context,
-           attention_mask, seed, steps, frame_rate, causal_temporal_positioning, attention_backend="Auto"):
+           attention_mask, seed, steps, frame_rate, causal_temporal_positioning):
     if not torch.cuda.is_available():
         raise RuntimeError("B8 requires CUDA; CPU fallback is disabled")
     if video_template["samples"].shape[0] != audio_template["samples"].shape[0]:
@@ -113,7 +113,7 @@ def run_b8(checkpoint, video_template, audio_template, video_context, audio_cont
         video_velocity, audio_velocity, _ = run_b7(
             checkpoint, video, audio, video_context, audio_context, attention_mask,
             sigma, frame_rate, causal_temporal_positioning, quiet=True,
-            progress_callback=update_block_progress, attention_backend=attention_backend,
+            progress_callback=update_block_progress,
         )
 
         # B7 returns the transformer's raw velocity prediction, not x0.
