@@ -64,13 +64,14 @@ class LTX2AVTextConnectors:
             "gemma_encoder":("LTX2_GEMMA",),
             "projected_features":("LTX2_TEXT_FEATURES",),
             "attention_mask":("LTX2_ATTENTION_MASK",),
+            "attention_backend":(["Auto", "PyTorch SDPA", "xFormers"],),
         }}
     RETURN_TYPES=("LTX2_VIDEO_CONTEXT","LTX2_AUDIO_CONTEXT","LTX2_ATTENTION_MASK")
     RETURN_NAMES=("video_context","audio_context","attention_mask")
     FUNCTION="apply"
     CATEGORY="LTX-2 Beta/Text"
-    def apply(self,gemma_encoder,projected_features,attention_mask):
-        video,audio,mask=encode_av_contexts(gemma_encoder,projected_features,attention_mask)
+    def apply(self,gemma_encoder,projected_features,attention_mask,attention_backend):
+        video,audio,mask=encode_av_contexts(gemma_encoder,projected_features,attention_mask,attention_backend)
         print("[LTX-2 BETA B1.3] AV contexts ready | "+f"video={tuple(video.shape)} | audio={tuple(audio.shape)} | mask={tuple(mask.shape)} | dtype={video.dtype} | finite=True")
         return (video,audio,mask)
 
