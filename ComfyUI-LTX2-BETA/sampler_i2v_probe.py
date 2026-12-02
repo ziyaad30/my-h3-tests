@@ -36,6 +36,21 @@ def _prepare_video_mask(latent, samples):
     return mask
 
 
+def _video_mask_timestep_tokens(latent, sigma):
+    """Mirror ComfyUI LTXAV.process_timestep: patchify(mask * sigma)."""
+    raw_mask = latent.get("noise_mask")
+    if raw_mask is None:
+        return None
+    samples = latent["samples"]
+    import comfy.utils
+    from comfy.ldm.lightricks.symmetric_patchifier import SymmetricPatchifier
+    one_channel_mask = comfy.utils.reshape_mask(
+        raw_mask, (samples.shape[0], 1, *samples.shape[2:])
+    ).to(device="cuda", dtype=torch.float32)
+    tokens, _ = SymmetricPatchifier(1, start_end=True).patchify(one_channel_mask)
+    return tokens.squeeze(-1) * float(sigma)
+
+
 def run_b8_i2v(checkpoint, video_template, audio_template, video_context,
                audio_context, attention_mask, seed, steps, frame_rate,
                causal_temporal_positioning):
@@ -59,8 +74,6 @@ def run_b8_i2v(checkpoint, video_template, audio_template, video_context,
     # LTXVImgToVideoInplace uses noise_mask=1-strength on conditioned frames:
     # 1 means editable; 0 means fully preserved.
     image_latent = video_template["samples"].to(device="cuda")
-    video_noise = video["samples"].to(torch.float32)
-    audio_noise = audio["samples"].to(torch.float32)
     video_mask = _prepare_video_mask(video_template, image_latent)
     image_conditioning = video_mask is not None
 
@@ -73,11 +86,13 @@ def run_b8_i2v(checkpoint, video_template, audio_template, video_context,
             preserve = 1.0 - video_mask
             model_video_samples = (
                 video["samples"].to(torch.float32) * video_mask
-                + (image_latent.to(torch.float32) + video_noise * float(sigma)) * preserve
+                + image_latent.to(torch.float32) * preserve
             ).to(video["samples"].dtype)
             model_video = {**video, "samples": model_video_samples}
+            video_timestep_values = _video_mask_timestep_tokens(video_template, sigma)
         else:
             model_video = video
+            video_timestep_values = None
 
         def update_block_progress(block_index):
             progress.update_absolute(index * total_blocks + (block_index + 1))
@@ -86,6 +101,7 @@ def run_b8_i2v(checkpoint, video_template, audio_template, video_context,
             checkpoint, model_video, audio, video_context, audio_context,
             attention_mask, sigma, frame_rate, causal_temporal_positioning,
             quiet=True, progress_callback=update_block_progress,
+            video_timestep_values=video_timestep_values,
         )
 
         video_x0 = _velocity_to_denoised(
@@ -104,7 +120,7 @@ def run_b8_i2v(checkpoint, video_template, audio_template, video_context,
         video = {
             **video,
             "samples": _euler_step(
-                model_video["samples"], video_x0, sigma, sigma_next
+                video["samples"], video_x0, sigma, sigma_next
             ),
         }
         audio = {
@@ -128,7 +144,7 @@ def run_b8_i2v(checkpoint, video_template, audio_template, video_context,
         f"SCHEDULE: {schedule_label}",
         f"SEED: {int(seed)} | STEPS: {int(steps)}",
         f"IMAGE CONDITIONING: {conditioning_label}",
-        "MASK: ComfyUI semantics (1=denoise, 0=preserve); fixed-noise trajectory",
+        "MASK: ComfyUI LTXAV inpaint semantics; clean source input + per-token timestep mask",
         "PREDICTION: transformer velocity -> X0 -> Euler",
         f"VIDEO: {tuple(video['samples'].shape)} | AUDIO: {tuple(audio['samples'].shape)}",
         "RESULT: COMPLETE | VAE decode pending",
