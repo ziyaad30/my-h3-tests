@@ -7,6 +7,13 @@ from .av_block import AUDIO_DIM, CAPTION_DIM, VIDEO_DIM, GGUFBlockWeights, _reso
 from .gguf_reader import GGUFReader
 
 
+def _format_elapsed_ms(milliseconds):
+    total_ms = max(0, int(round(milliseconds)))
+    minutes, remainder = divmod(total_ms, 60000)
+    seconds, millis = divmod(remainder, 1000)
+    return f"{minutes:02d}:{seconds:02d}.{millis:03d}"
+
+
 def _samples(latent, label, rank, channels):
     if not isinstance(latent, dict) or "samples" not in latent:
         raise TypeError(f"{label} must be a ComfyUI LATENT dictionary with samples")
@@ -265,7 +272,7 @@ def run_b51(checkpoint, video_latent, audio_latent, video_context, audio_context
         "RESULT: EXECUTED | target-GPU numerical validation pending",
         "SCOPE: real ComfyUI LATENT inputs and checkpoint patchify/AdaLN/caption/block weights; no sampler, final output projection, VAE decode or generation.",
     ])
-    print(f"[LTX-2 PERF B0] blocks={len(block_ids)} | load={block_load_ms:.0f}ms | forward-enqueue={block_forward_ms:.0f}ms | sync+GC+cache={block_cleanup_ms:.0f}ms | total={elapsed:.0f}ms | test=PERF-01")
+    print(f"[LTX-2 PERF B0] blocks={len(block_ids)} | load={block_load_ms:.0f}ms | forward-enqueue={block_forward_ms:.0f}ms | sync+GC+cache={block_cleanup_ms:.0f}ms | total={elapsed:.0f}ms ({_format_elapsed_ms(elapsed)}) | test=PERF-03")
     del reader, vctx, actx, mask, modulation, vo, ao, vpe, ape, vcross, across
     gc.collect()
     torch.cuda.empty_cache()
