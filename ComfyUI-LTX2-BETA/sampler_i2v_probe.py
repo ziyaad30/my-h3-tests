@@ -53,7 +53,7 @@ def _video_mask_timestep_tokens(latent, sigma):
 
 def run_b8_i2v(checkpoint, video_template, audio_template, video_context,
                audio_context, attention_mask, seed, steps, frame_rate,
-               causal_temporal_positioning):
+               causal_temporal_positioning, cleanup_interval=1):
     if not torch.cuda.is_available():
         raise RuntimeError("B8 I2V requires CUDA; CPU fallback is disabled")
     if not isinstance(video_template, dict) or "samples" not in video_template:
@@ -111,6 +111,7 @@ def run_b8_i2v(checkpoint, video_template, audio_template, video_context,
             quiet=True, progress_callback=update_block_progress,
             video_timestep_values=video_timestep_values,
             prompt_cache=prompt_cache,
+            cleanup_interval=cleanup_interval,
         )
 
         video_x0 = _velocity_to_denoised(
@@ -189,6 +190,7 @@ class LTX2AVDistilledImageToVideoSampler:
             "steps": ("INT", {"min": 1, "max": 50}),
             "frame_rate": ("FLOAT", {"default": 24.0, "min": 1.0, "max": 120.0, "step": 0.1}),
             "causal_temporal_positioning": ("BOOLEAN", {"default": False}),
+            "cleanup_interval": ("INT", {"default": 1, "min": 1, "max": 48, "step": 1}),
         }}
 
     RETURN_TYPES = ("LATENT", "LATENT", "STRING")
@@ -199,11 +201,12 @@ class LTX2AVDistilledImageToVideoSampler:
 
     def sample(self, checkpoint, video_latent, audio_latent, video_context,
                audio_context, attention_mask, seed, steps, frame_rate,
-               causal_temporal_positioning):
+               causal_temporal_positioning, cleanup_interval):
         if checkpoint.startswith("<no GGUF"):
             raise RuntimeError("B8 I2V could not find a GGUF checkpoint in diffusion_models.")
         video, audio, report = run_b8_i2v(
             checkpoint, video_latent, audio_latent, video_context, audio_context,
             attention_mask, seed, steps, frame_rate, causal_temporal_positioning,
+            cleanup_interval=cleanup_interval,
         )
         return {"ui": {"text": [report]}, "result": (video, audio, report)}
