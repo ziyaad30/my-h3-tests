@@ -76,6 +76,12 @@ def run_b8_i2v(checkpoint, video_template, audio_template, video_context,
     image_latent = video_template["samples"].to(device="cuda")
     video_mask = _prepare_video_mask(video_template, image_latent)
     image_conditioning = video_mask is not None
+    mask_report = "none"
+    if image_conditioning:
+        mask_report = (
+            f"shape={tuple(video_template['noise_mask'].shape)} "
+            f"range={float(video_mask.min().item()):.3f}..{float(video_mask.max().item()):.3f}"
+        )
 
     from comfy.utils import ProgressBar
     total_blocks = 48
@@ -143,7 +149,7 @@ def run_b8_i2v(checkpoint, video_template, audio_template, video_context,
         "TEST B8 I2V | LTX-2 distilled AV Euler sampler",
         f"SCHEDULE: {schedule_label}",
         f"SEED: {int(seed)} | STEPS: {int(steps)}",
-        f"IMAGE CONDITIONING: {conditioning_label}",
+        f"IMAGE CONDITIONING: {conditioning_label} | MASK: {mask_report}",
         "MASK: ComfyUI LTXAV inpaint semantics; clean source input + per-token timestep mask",
         "PREDICTION: transformer velocity -> X0 -> Euler",
         f"VIDEO: {tuple(video['samples'].shape)} | AUDIO: {tuple(audio['samples'].shape)}",
