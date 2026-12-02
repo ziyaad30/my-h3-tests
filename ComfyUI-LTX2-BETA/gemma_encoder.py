@@ -153,6 +153,13 @@ def encode_features(handle: LTX2GemmaHandle, prompt: str, output_chunk: int = 64
     tokens = llm.tokenize(prompt.encode("utf-8"), add_bos=True)
     if not tokens:
         raise RuntimeError("Gemma tokenizer returned no tokens")
+
+    # This Llama instance is reused across ComfyUI executions. Clear the
+    # previous prompt's KV cache before evaluating a new, independent prompt.
+    reset = getattr(llm, "reset", None)
+    if not callable(reset):
+        raise RuntimeError("Installed llama_cpp Llama instance does not expose reset()")
+    reset()
     llm.eval(tokens)
 
     from llama_cpp import llama_cpp as binding
