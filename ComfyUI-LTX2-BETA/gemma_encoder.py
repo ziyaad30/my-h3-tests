@@ -53,7 +53,7 @@ def basic_clean(text: str) -> str:
 
 
 def whitespace_clean(text: str) -> str:
-    return re.sub(r"\\s+", " ", text).strip()
+    return re.sub(r"\s+", " ", text).strip()
 
 
 def prompt_clean(text: str) -> str:
