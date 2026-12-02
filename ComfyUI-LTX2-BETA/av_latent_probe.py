@@ -278,7 +278,7 @@ def run_b51(checkpoint, video_latent, audio_latent, video_context, audio_context
         "RESULT: EXECUTED | target-GPU numerical validation pending",
         "SCOPE: real ComfyUI LATENT inputs and checkpoint patchify/AdaLN/caption/block weights; no sampler, final output projection, VAE decode or generation.",
     ])
-    print(f"[LTX-2 PERF B0] blocks={len(block_ids)} | load={block_load_ms:.0f}ms | forward-enqueue={block_forward_ms:.0f}ms | sync+GC+cache={block_cleanup_ms:.0f}ms | cleanup_interval={blocks_per_chunk} | clears={clear_count} | diagnostics={'on' if collect_diagnostics else 'off'} | total={elapsed:.0f}ms ({_format_elapsed_ms(elapsed)}) | test=PERF-06")
+    print(f"[LTX-2 PERF B0] blocks={len(block_ids)} | load={block_load_ms:.0f}ms | forward-enqueue={block_forward_ms:.0f}ms | sync+GC+cache={block_cleanup_ms:.0f}ms | cleanup_interval={blocks_per_chunk} | clears={clear_count} | diagnostics={'on' if collect_diagnostics else 'off'} | total={elapsed:.0f}ms ({_format_elapsed_ms(elapsed)}) | test=PERF-07")
     del reader, vctx, actx, mask, modulation, vo, ao, vpe, ape, vcross, across
     gc.collect()
     torch.cuda.empty_cache()
