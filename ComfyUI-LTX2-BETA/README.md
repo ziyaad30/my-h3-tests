@@ -164,3 +164,9 @@ The isolated B8 I2V node now follows the ComfyUI LTXAV inpainting path rather th
 ## PERF-02 — Run-local prompt projection reuse
 
 The isolated B8 I2V sampler now caches the checkpoint's projected video and audio caption contexts for the duration of one sampling run. The two prompt-dependent caption projection stacks execute once, then their CUDA-resident outputs are reused for each denoising step. The cache is created inside the sampler, cleared after sampling, and is never shared across prompts or workflow executions. Gemma encoding, AV connector execution, latent patchification, timestep/AdaLN modulation, transformer blocks, and denoising math are unchanged. The sampler prints a `[LTX-2 PERF-02]` line; `prompt_caption_projections=1` confirms the cache was built once. Compare against PERF-01 with the same prompt, seed, resolution and step count. GPU performance and output-quality validation remain user-side.
+
+## PERF-03 — Prompt normalization and readable timing
+
+The Gemma prompt feature node now normalizes common typographic punctuation before tokenization: curly quotation marks and apostrophes become straight ASCII, typographic dashes become hyphens, and ellipses become three periods. HTML entities are decoded twice, optional `ftfy` repair is applied when installed, and repeated whitespace is collapsed. Accented and other meaningful Unicode letters are preserved rather than discarded. The normalization runs inside the Gemma encoder, so ComfyUI's normal upstream node caching remains responsible for deciding whether prompt features need to be recomputed.
+
+The streamed-block profiler retains its millisecond measurements and adds a `MM:SS.mmm` total-time display. Its log is tagged `test=PERF-03`. This update does not change transformer, sampler, audio, video, or denoising calculations. GPU validation remains user-side.
