@@ -170,7 +170,6 @@ class LTX2AVDistilledSampler:
             "steps": ("INT", {"min": 1, "max": 50}),
             "frame_rate": ("FLOAT", {"default": 24.0, "min": 1.0, "max": 120.0, "step": 0.1}),
             "causal_temporal_positioning": ("BOOLEAN", {"default": False}),
-            "attention_backend": (["Auto", "PyTorch SDPA", "xFormers"],),
         }}
 
     RETURN_TYPES = ("LATENT", "LATENT", "STRING")
@@ -181,12 +180,12 @@ class LTX2AVDistilledSampler:
 
     def sample(self, checkpoint, video_latent_template, audio_latent_template,
                video_context, audio_context, attention_mask, seed, steps, frame_rate,
-               causal_temporal_positioning, attention_backend):
+               causal_temporal_positioning):
         if checkpoint.startswith("<no GGUF"):
             raise RuntimeError("B8 could not find a GGUF checkpoint in diffusion_models.")
         video, audio, report = run_b8(
             checkpoint, video_latent_template, audio_latent_template,
             video_context, audio_context, attention_mask, seed, steps, frame_rate,
-            causal_temporal_positioning, attention_backend=attention_backend,
+            causal_temporal_positioning,
         )
         return {"ui": {"text": [report]}, "result": (video, audio, report)}
