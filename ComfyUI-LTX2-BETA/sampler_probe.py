@@ -113,7 +113,7 @@ def run_b8(checkpoint, video_template, audio_template, video_context, audio_cont
         video_velocity, audio_velocity, _ = run_b7(
             checkpoint, video, audio, video_context, audio_context, attention_mask,
             sigma, frame_rate, causal_temporal_positioning, quiet=True,
-            progress_callback=update_block_progress,
+            progress_callback=update_block_progress, collect_diagnostics=False,
         )
 
         # B7 returns the transformer's raw velocity prediction, not x0.
