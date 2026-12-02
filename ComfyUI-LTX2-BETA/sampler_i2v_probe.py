@@ -86,6 +86,8 @@ def run_b8_i2v(checkpoint, video_template, audio_template, video_context,
     from comfy.utils import ProgressBar
     total_blocks = 48
     progress = ProgressBar(total_blocks * int(steps))
+    # GPU-resident projected prompt contexts live only for this sampling run.
+    prompt_cache = {}
 
     for index, (sigma, sigma_next) in enumerate(zip(sigmas[:-1], sigmas[1:])):
         if image_conditioning:
@@ -108,6 +110,7 @@ def run_b8_i2v(checkpoint, video_template, audio_template, video_context,
             attention_mask, sigma, frame_rate, causal_temporal_positioning,
             quiet=True, progress_callback=update_block_progress,
             video_timestep_values=video_timestep_values,
+            prompt_cache=prompt_cache,
         )
 
         video_x0 = _velocity_to_denoised(
@@ -135,6 +138,13 @@ def run_b8_i2v(checkpoint, video_template, audio_template, video_context,
         }
         del model_video, video_velocity, audio_velocity, video_x0, audio_x0
         torch.cuda.empty_cache()
+
+    projection_builds = int(prompt_cache.get("projection_builds", 0))
+    prompt_cache.clear()
+    print(
+        f"[LTX-2 PERF-02] prompt_caption_projections={projection_builds} "
+        f"| expected=1 | steps={int(steps)} | cache_scope=single_sampling_run"
+    )
 
     schedule_label = (
         "OFFICIAL DISTILLED 8-STEP SIGMAS"
