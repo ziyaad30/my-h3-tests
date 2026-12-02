@@ -81,24 +81,30 @@ def _load_one_connector(checkpoint_path: str,prefix: str):
     return module
 
 
-def _configure_turing_attention(module):
-    """Pin only this connector's attention modules to ComfyUI's PyTorch SDPA backend."""
+def _configure_turing_attention(module, backend="Auto"):
+    """Configure only this connector's attention modules; never alter ComfyUI globally."""
+    if backend not in ("Auto", "PyTorch SDPA", "xFormers"):
+        raise ValueError(f"Unsupported connector attention backend: {backend}")
     try:
         import comfy.ldm.modules.attention as attention_backend
     except Exception as exc:
         raise RuntimeError("Could not import ComfyUI's PyTorch attention backend") from exc
+    function_name = "attention_xformers" if backend == "xFormers" else "attention_pytorch"
+    function = getattr(attention_backend, function_name, None)
+    if function is None:
+        raise RuntimeError(f"ComfyUI does not provide {function_name}; choose Auto or PyTorch SDPA")
     count=0
     for submodule in module.modules():
         preferred=getattr(submodule,"comfy_attention",None)
         if preferred is not None and hasattr(preferred,"function"):
-            preferred.function=attention_backend.attention_pytorch
+            preferred.function=function
             count+=1
     if count==0:
         raise RuntimeError("No ComfyUI attention modules found to configure for GTX 1650 FP16 execution")
     return count
 
 
-def _run_one_connector(module,features:torch.Tensor,attention_mask:torch.Tensor):
+def _run_one_connector(module,features:torch.Tensor,attention_mask:torch.Tensor,attention_backend="Auto"):
     if not torch.cuda.is_available():
         raise RuntimeError("LTX-2 connector execution requires CUDA; CPU fallback is disabled")
     device=torch.device("cuda")
@@ -106,7 +112,7 @@ def _run_one_connector(module,features:torch.Tensor,attention_mask:torch.Tensor)
     # in BF16 on disk/CPU, but execute this connector in FP16 using PyTorch SDPA.
     # The backend override is attached to this connector's attention modules;
     # ComfyUI's global attention selection is not modified.
-    attention_modules=_configure_turing_attention(module)
+    attention_modules=_configure_turing_attention(module, attention_backend)
     module=module.to(device=device,dtype=torch.float16)
     hidden=features.to(device=device,dtype=torch.float16)
     # The connector expands this mask into the additive SDPA attention bias.
@@ -134,11 +140,11 @@ def _run_one_connector(module,features:torch.Tensor,attention_mask:torch.Tensor)
     del module
     torch.cuda.synchronize()
     torch.cuda.empty_cache()
-    print(f"[LTX-2 BETA B1.3] Connector attention=PyTorch SDPA | execution=FP16 | mask=FP16 | attention_modules={attention_modules} | output=BF16")
+    print(f"[LTX-2 BETA B1.3] Connector attention={"PyTorch SDPA" if attention_backend == "Auto" else attention_backend} | execution=FP16 | mask=FP16 | attention_modules={attention_modules} | output=BF16")
     return result,result_mask
 
 
-def encode_av_contexts(gemma_handle,features:torch.Tensor,attention_mask:torch.Tensor):
+def encode_av_contexts(gemma_handle,features:torch.Tensor,attention_mask:torch.Tensor,attention_backend="Auto"):
     """Run video/audio connectors sequentially; only one modality's weights occupy CUDA at once."""
     if features.ndim!=3 or features.shape[-1]!=GEMMA_HIDDEN:
         raise ValueError(f"Expected projected features [B,T,{GEMMA_HIDDEN}], got {tuple(features.shape)}")
@@ -150,7 +156,7 @@ def encode_av_contexts(gemma_handle,features:torch.Tensor,attention_mask:torch.T
     masks=[]
     for modality,prefix in (("video",VIDEO_PREFIX),("audio",AUDIO_PREFIX)):
         module=_load_one_connector(gemma_handle.connector_path,prefix)
-        context,mask=_run_one_connector(module,features,attention_mask)
+        context,mask=_run_one_connector(module,features,attention_mask,attention_backend)
         outputs.append(context)
         masks.append(mask)
         print(f"[LTX-2 BETA B1.3] {modality} connector | input={tuple(features.shape)} | output={tuple(context.shape)} | dtype={context.dtype} | finite=True")
